@@ -12,6 +12,8 @@ public class PlayerMechanism
     /// <summary>Vitesse de chute a partir de laquelle l'atterrissage devient un ecrasement (purement visuel).</summary>
     [SerializeField, Min(0f)] float crashSpeed = 20f;
 
+    /// <summary>Vitesse de chute a partir de laquelle l'atterrissage devient un ecrasement (et la chute devient forte).</summary>
+    public float CrashSpeed => crashSpeed;
     /// <summary>Objet interactif actuellement au contact (null si aucun).</summary>
     public IInteractable Interactable { get; private set; }
     /// <summary>Evenement : atterrissage normal.</summary>

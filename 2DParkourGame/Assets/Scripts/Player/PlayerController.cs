@@ -57,6 +57,8 @@ public class PlayerController
     public float LandingSpeed { get; private set; }
     /// <summary>Bloque les commandes (mort, fin de niveau).</summary>
     public bool Locked { get; set; }
+    /// <summary>Bloque les commandes pendant les images de reception (tomber sur le sol, s'ecraser), pilote par PlayerAnimator.</summary>
+    public bool Stunned { get; set; }
     /// <summary>Evenement : saut effectue.</summary>
     public bool JustJumped { get; private set; }
     /// <summary>Evenement : atterrissage.</summary>
@@ -117,9 +119,10 @@ public class PlayerController
         { lastGroundX = b.position.x; jumpedSinceGround = false; }
         else lastAirVy = v.y;
 
-        float input = Locked ? 0f : Mathf.Clamp(i.MoveX, -1f, 1f);
-        IsSneaking = !Locked && i.SneakHeld;
-        UpdateMoveSpeed(i.RunHeld && input != 0f);
+        bool locked = Locked || Stunned;
+        float input = locked ? 0f : Mathf.Clamp(i.MoveX, -1f, 1f);
+        IsSneaking = !locked && i.SneakHeld;
+        UpdateMoveSpeed(i.RunHeld && input != 0f, locked);
         v.x = input * (IsSneaking ? sneakSpeed : moveSpeed);
 
         if (IsSneaking && IsGrounded && v.x != 0f && !Probe(new Vector2(v.x * Time.fixedDeltaTime, 0f))) v.x = 0f;
@@ -130,7 +133,7 @@ public class PlayerController
         if (dir != Facing)
         { Facing = dir; JustTurned = true; }
 
-        if (!Locked && bufferTimer > 0f && CanJump(b.position.x, v.y))
+        if (!locked && bufferTimer > 0f && CanJump(b.position.x, v.y))
         { v.y = jumpVelocity; Jumped(); }
 
         if (jumpMode == JumpMode.Variable && jumpedSinceGround && !cutDone && v.y > 0f && !i.JumpHeld)
@@ -141,10 +144,10 @@ public class PlayerController
 
     /// <summary>Au sol, la touche de course choisit la vitesse. En l'air, elle n'a aucun effet : la vitesse prise au sol
     /// redescend progressivement a la vitesse de marche en airRunDecay secondes.</summary>
-    void UpdateMoveSpeed(bool runWanted)
+    void UpdateMoveSpeed(bool runWanted, bool locked)
     {
         if (IsGrounded)
-        { IsRunning = !Locked && !IsSneaking && runWanted; moveSpeed = IsRunning ? runSpeed : walkSpeed; return; }
+        { IsRunning = !locked && !IsSneaking && runWanted; moveSpeed = IsRunning ? runSpeed : walkSpeed; return; }
 
         float step = Mathf.Abs(runSpeed - walkSpeed) / airRunDecay * Time.fixedDeltaTime;
         moveSpeed = Mathf.MoveTowards(moveSpeed, walkSpeed, step);
@@ -177,7 +180,7 @@ public class PlayerController
     /// <summary>Remet tous les etats a zero (respawn).</summary>
     internal void ResetState()
     {
-        bufferTimer = lastAirVy = LandingSpeed = 0f; jumpedSinceGround = cutDone = Locked = false;
+        bufferTimer = lastAirVy = LandingSpeed = 0f; jumpedSinceGround = cutDone = Locked = Stunned = false;
         IsGrounded = IsMoving = IsRunning = IsSneaking = false; Velocity = Vector2.zero; Facing = 1; moveSpeed = walkSpeed;
         lastGroundX = GM != null && GM.Player.IsBound ? GM.Player.Position.x : 0f;
 

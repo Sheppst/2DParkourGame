@@ -37,10 +37,41 @@ public struct SpriteClip
     public readonly float Length => IsValid ? Body.Length * FrameTime : 0f;
 }
 
-/// <summary>Racine 2 : anime le pivot visuel du joueur par scale/rotation selon ses etats, et change les images du corps pour certaines poses.</summary>
+/// <summary>Racine 2 : anime le pivot visuel du joueur par scale/rotation selon ses etats, et change les images du corps et de l'echarpe
+/// (marche, course, prudence, sauts, chutes, reception, ecrasement, empalement).</summary>
 [Serializable]
 public class PlayerAnimator
 {
+    /// <summary>Chute legere : premiere image de la transition qui boucle (T2).</summary>
+    const int FallLightLoop = 2;
+    /// <summary>Chute forte : image de depart quand la chute legere devient forte (T3, bascule sur le dos).</summary>
+    const int FallStrongStart = 4;
+    /// <summary>Chute forte : premiere image de la transition qui boucle (T4).</summary>
+    const int FallStrongLoop = 6;
+    /// <summary>Reception (tomber sur le sol, s'ecraser) : commandes bloquees a partir de cette image (la 2e).</summary>
+    const int ReceptionLockFrom = 1;
+
+    /// <summary>Type de l'animation image par image en cours.</summary>
+    enum FrameKind
+    {
+        /// <summary>Aucune : images de repos.</summary>
+        None,
+        /// <summary>Boucle au sol (marche, course, prudence).</summary>
+        Loop,
+        /// <summary>Saut : derniere image gardee jusqu'au debut de la chute.</summary>
+        Jump,
+        /// <summary>Chute legere.</summary>
+        FallLight,
+        /// <summary>Chute forte (vitesse de chute au-dela de crashSpeed).</summary>
+        FallStrong,
+        /// <summary>Tomber sur le sol.</summary>
+        Land,
+        /// <summary>S'ecraser.</summary>
+        Crash,
+        /// <summary>Empale sur une pique de mur.</summary>
+        Impale
+    }
+
     /// <summary>Boucle : se deplacer.</summary>
     [SerializeField] ScaleRotClip move = new(0.35f, new(1f, 0.95f), 4f);
     /// <summary>Boucle : courir.</summary>
@@ -63,10 +94,34 @@ public class PlayerAnimator
     [SerializeField, Min(0.01f)] float turnDuration = 0.12f;
     /// <summary>Vitesse de fondu entre les poses de boucle.</summary>
     [SerializeField, Min(0f)] float blend = 15f;
-    /// <summary>Images : saut sur place (la derniere image est gardee jusqu'a l'atterrissage).</summary>
+    /// <summary>Images : saut sur place (la derniere image est gardee jusqu'au debut de la chute).</summary>
     [SerializeField] SpriteClip jumpInPlace = new() { FrameTime = 0.07f };
     /// <summary>Images : empale sur une pique de mur (la derniere image est gardee jusqu'a la reapparition).</summary>
     [SerializeField] SpriteClip impale = new() { FrameTime = 0.12f };
+    /// <summary>Images : se deplacer (boucle).</summary>
+    [SerializeField] SpriteClip walkFrames = new() { FrameTime = 0.1f };
+    /// <summary>Images : courir (boucle).</summary>
+    [SerializeField] SpriteClip runFrames = new() { FrameTime = 0.07f };
+    /// <summary>Images : avancer prudemment (boucle).</summary>
+    [SerializeField] SpriteClip sneakFrames = new() { FrameTime = 0.15f };
+    /// <summary>Images : sauter en marche (la derniere image est gardee jusqu'au debut de la chute).</summary>
+    [SerializeField] SpriteClip jumpWalkFrames = new() { FrameTime = 0.06f };
+    /// <summary>Images : sauter en course (la derniere image est gardee jusqu'au debut de la chute).</summary>
+    [SerializeField] SpriteClip jumpRunFrames = new() { FrameTime = 0.06f };
+    /// <summary>Images : chute legere (T2 en boucle).</summary>
+    [SerializeField] SpriteClip fallLightFrames = new() { FrameTime = 0.08f };
+    /// <summary>Images : chute forte (memes 4 premieres images que la chute legere, T4 en boucle).</summary>
+    [SerializeField] SpriteClip fallStrongFrames = new() { FrameTime = 0.08f };
+    /// <summary>Images : tomber sur le sol (apres une chute legere), commandes bloquees des la 2e image.</summary>
+    [SerializeField] SpriteClip landFrames = new() { FrameTime = 0.05f };
+    /// <summary>Images : s'ecraser (apres une chute forte), commandes bloquees des la 2e image.</summary>
+    [SerializeField] SpriteClip crashFrames = new() { FrameTime = 0.12f };
+    /// <summary>Tremblement de camera au passage de la 1re a la 2e image de l'ecrasement.</summary>
+    [SerializeField] ShakeSettings crashShake = new() { Duration = 0.25f, Amplitude = 0.15f, Frequency = 25f };
+    /// <summary>Hauteur du rebond du corps au passage de la 1re a la 2e image de l'ecrasement (unites).</summary>
+    [SerializeField, Min(0f)] float crashBounceHeight = 0.15f;
+    /// <summary>Duree du rebond du corps (s).</summary>
+    [SerializeField, Min(0.01f)] float crashBounceTime = 0.15f;
 
     /// <summary>One-shot en cours (null si aucun).</summary>
     ScaleRotClip? shot;
@@ -82,10 +137,20 @@ public class PlayerAnimator
     Vector2 curScale = Vector2.one;
     /// <summary>Angle de boucle lisse courant.</summary>
     float curAngle;
-    /// <summary>Clip d'images en cours (null : images de repos).</summary>
-    SpriteClip? frames;
+    /// <summary>Clip d'images en cours (valide seulement si kind n'est pas None).</summary>
+    SpriteClip clip;
+    /// <summary>Type du clip d'images en cours.</summary>
+    FrameKind kind;
     /// <summary>Temps ecoule du clip d'images.</summary>
-    float frameTime;
+    float clipTime;
+    /// <summary>Boucle au sol en cours (0 marche, 1 course, 2 prudence, -1 aucune).</summary>
+    int loopId = -1;
+    /// <summary>Derniere image affichee du clip (-1 : aucune).</summary>
+    int shownIndex = -1;
+    /// <summary>Temps restant du rebond de l'ecrasement.</summary>
+    float bounceTimer;
+    /// <summary>Position locale de repos du pivot visuel (le rebond s'y ajoute).</summary>
+    Vector3 visualBase;
     /// <summary>Image de repos du corps (celle du prefab).</summary>
     Sprite idleBody;
     /// <summary>Image de repos de l'echarpe (celle du prefab).</summary>
@@ -100,6 +165,7 @@ public class PlayerAnimator
         SceneLinker l = GM.Linker;
         idleBody = l.PlayerSprite != null ? l.PlayerSprite.sprite : null;
         idleScarf = l.ScarfSprite != null ? l.ScarfSprite.sprite : null;
+        visualBase = GM.Player.Visual != null ? GM.Player.Visual.localPosition : Vector3.zero;
 
         if (l.PlayerSprite == null) Debug.LogWarning("[PlayerAnimator] PlayerSprite non assigne dans le SceneLinker : animations image par image desactivees.", l);
 
@@ -119,7 +185,7 @@ public class PlayerAnimator
         facing = Mathf.MoveTowards(facing, dir, 2f / turnDuration * dt);
         loopTime += dt;
 
-        TickFrames(c, dt);
+        TickFrames(c, m, GM.Player.Death, dt);
 
         (Vector2 s, float a) = LoopPose(c);
         float k = 1f - Mathf.Exp(-blend * dt);
@@ -130,45 +196,162 @@ public class PlayerAnimator
         Transform v = GM.Player.Visual;
         v.localScale = new Vector3(s.x * facing, s.y, 1f);
         v.localRotation = Quaternion.Euler(0f, 0f, -a * dir);
+        v.localPosition = visualBase + Vector3.up * Bounce(dt);
     }
 
-    /// <summary>Lance les one-shots selon les evenements (priorite : mort, ecrasement, atterrissage, saut, interaction).</summary>
+    /// <summary>Lance les one-shots et les clips d'images selon les evenements (priorite : mort, ecrasement, atterrissage, saut, interaction).</summary>
     void ReadEvents(PlayerController c, PlayerMechanism m, PlayerDeath d)
     {
         if (shotHold) return;
 
         if (d.JustDied && d.ImpaleSide != 0 && impale.IsValid)
-        { shot = null; shotHold = true; PlayFrames(impale); }
+        { shot = null; shotHold = true; StartFrames(FrameKind.Impale, impale); }
         else if (d.JustDied) Play(die, true);
-        else if (m.JustCrashed) Play(crash);
-        else if (m.JustLanded) Play(land);
+        else if (m.JustCrashed)
+        { Play(crash); StartFrames(FrameKind.Crash, crashFrames); }
+        else if (m.JustLanded)
+        { Play(land); StartFrames(FrameKind.Land, landFrames); }
         else if (c.JustJumped)
-        { Play(jump); if (!c.IsMoving && jumpInPlace.IsValid) PlayFrames(jumpInPlace); }
+        { Play(jump); StartFrames(FrameKind.Jump, !c.IsMoving ? jumpInPlace : c.IsRunning ? jumpRunFrames : jumpWalkFrames); }
         else if (m.JustInteracted) Play(interact);
     }
 
-    /// <summary>Demarre un clip d'images.</summary>
-    void PlayFrames(SpriteClip clip) { frames = clip; frameTime = 0f; }
-
-    /// <summary>Avance le clip d'images : derniere image gardee en l'air ou mort, retour au repos a l'atterrissage.</summary>
-    void TickFrames(PlayerController c, float dt)
+    /// <summary>Avance le clip d'images : reception, saut, chute, boucle au sol ou repos. Mort : image figee (sauf empalement).</summary>
+    void TickFrames(PlayerController c, PlayerMechanism m, PlayerDeath d, float dt)
     {
-        if (!frames.HasValue) return;
+        clipTime += dt;
 
-        SpriteClip clip = frames.Value;
-        frameTime += dt;
+        if (d.IsDead)
+        { c.Stunned = false; if (kind == FrameKind.Impale) Show(Once()); return; }
 
-        if (!GM.Player.Death.IsDead && c.IsGrounded && !c.JustJumped && frameTime > clip.FrameTime)
+        if ((kind == FrameKind.Land || kind == FrameKind.Crash) && TickReception(c)) return;
+
+        if (kind == FrameKind.Jump && TickJump(c)) return;
+
+        if (!c.IsGrounded && c.Velocity.y < 0f)
+        { TickFall(c, m); return; }
+
+        TickGround(c);
+    }
+
+    /// <summary>Reception : commandes bloquees a partir de la 2e image, rebond et tremblement au passage a la 2e image de l'ecrasement.
+    /// Retourne faux une fois terminee (ou si le joueur quitte le sol).</summary>
+    bool TickReception(PlayerController c)
+    {
+        if (clipTime >= clip.Length || !c.IsGrounded)
+        { c.Stunned = false; StopFrames(); return false; }
+
+        int i = Once();
+        c.Stunned = i >= ReceptionLockFrom;
+
+        if (kind == FrameKind.Crash && i >= 1 && shownIndex < 1) CrashImpact();
+
+        Show(i);
+
+        return true;
+    }
+
+    /// <summary>Saut : derniere image gardee pendant la montee. Retourne faux quand la chute ou le sol prend le relais.</summary>
+    bool TickJump(PlayerController c)
+    {
+        if (c.IsGrounded && !c.JustJumped && clipTime > clip.FrameTime)
+        { StopFrames(); return false; }
+
+        if (!c.IsGrounded && c.Velocity.y < 0f) return false;
+
+        Show(Once());
+
+        return true;
+    }
+
+    /// <summary>Chute : legere (T2 en boucle), puis forte des que la vitesse de chute depasse crashSpeed (depart a T3, T4 en boucle).</summary>
+    void TickFall(PlayerController c, PlayerMechanism m)
+    {
+        bool strong = -c.Velocity.y >= m.CrashSpeed;
+
+        if (strong && kind != FrameKind.FallStrong && fallStrongFrames.IsValid)
+        { StartFrames(FrameKind.FallStrong, fallStrongFrames); clipTime = Mathf.Min(FallStrongStart, clip.Body.Length - 1) * clip.FrameTime; }
+        else if (kind != FrameKind.FallLight && kind != FrameKind.FallStrong) StartFrames(FrameKind.FallLight, fallLightFrames);
+
+        if (kind == FrameKind.None) return;
+
+        Show(Looped(kind == FrameKind.FallStrong ? FallStrongLoop : FallLightLoop));
+    }
+
+    /// <summary>Au sol : boucle de marche, de course ou de prudence, ou repos a l'arret. En l'air sans chute : image courante gardee.</summary>
+    void TickGround(PlayerController c)
+    {
+        if (!c.IsGrounded)
+        { if (kind == FrameKind.Loop) StopFrames(); return; }
+
+        if (!c.IsMoving)
+        { if (kind != FrameKind.None) StopFrames(); return; }
+
+        int id = c.IsSneaking ? 2 : c.IsRunning ? 1 : 0;
+
+        if (kind != FrameKind.Loop || loopId != id)
+        { StartFrames(FrameKind.Loop, id == 2 ? sneakFrames : id == 1 ? runFrames : walkFrames); loopId = id; }
+
+        if (kind == FrameKind.Loop) Show(Looped(0));
+    }
+
+    /// <summary>Choc de l'ecrasement : tremblement de camera et rebond du corps.</summary>
+    void CrashImpact()
+    {
+        bounceTimer = crashBounceTime;
+
+        if (GM.Cam != null && GM.Cam.Effects != null) GM.Cam.Effects.Play(crashShake);
+        else Debug.LogWarning("[PlayerAnimator] Aucun CameraManager : tremblement de l'ecrasement ignore.");
+    }
+
+    /// <summary>Hauteur courante du rebond (aller-retour en cloche), 0 hors rebond.</summary>
+    float Bounce(float dt)
+    {
+        if (bounceTimer <= 0f) return 0f;
+
+        bounceTimer = Mathf.Max(0f, bounceTimer - dt);
+
+        return crashBounceHeight * Mathf.Sin(Mathf.PI * (1f - bounceTimer / crashBounceTime));
+    }
+
+    /// <summary>Image courante d'un clip joue une fois (derniere image gardee).</summary>
+    int Once() => Mathf.Min(clip.Body.Length - 1, Mathf.FloorToInt(clipTime / clip.FrameTime));
+
+    /// <summary>Image courante d'un clip qui boucle a partir de l'image loopFrom (les images d'avant ne sont jouees qu'une fois).</summary>
+    int Looped(int loopFrom)
+    {
+        int f = Mathf.FloorToInt(clipTime / clip.FrameTime), n = clip.Body.Length;
+
+        if (loopFrom >= n || f < loopFrom) return Mathf.Min(f, n - 1);
+
+        return loopFrom + (f - loopFrom) % (n - loopFrom);
+    }
+
+    /// <summary>Demarre un clip d'images (repos si le clip n'a pas d'image).</summary>
+    void StartFrames(FrameKind k, SpriteClip c)
+    {
+        if (!c.IsValid)
         { StopFrames(); return; }
 
-        int i = Mathf.Min(clip.Body.Length - 1, Mathf.FloorToInt(frameTime / clip.FrameTime));
+        clip = c; kind = k; clipTime = 0f; shownIndex = -1; loopId = -1;
+    }
+
+    /// <summary>Affiche une image du clip (images de repos si elle manque).</summary>
+    void Show(int i)
+    {
+        shownIndex = i;
         bool scarf = clip.Scarf != null && i < clip.Scarf.Length && clip.Scarf[i] != null;
 
         SetSprites(clip.Body[i] != null ? clip.Body[i] : idleBody, scarf ? clip.Scarf[i] : idleScarf);
     }
 
     /// <summary>Arrete le clip d'images et remet les images de repos.</summary>
-    void StopFrames() { frames = null; frameTime = 0f; SetSprites(idleBody, idleScarf); }
+    void StopFrames()
+    {
+        kind = FrameKind.None; clipTime = 0f; shownIndex = -1; loopId = -1;
+
+        SetSprites(idleBody, idleScarf);
+    }
 
     /// <summary>Applique les images du corps et de l'echarpe (renderers absents ignores).</summary>
     static void SetSprites(Sprite body, Sprite scarf)
@@ -212,11 +395,14 @@ public class PlayerAnimator
     /// <summary>Remet la pose a neutre (respawn).</summary>
     internal void ResetState()
     {
-        shot = null; shotHold = false; shotTime = loopTime = curAngle = 0f; facing = 1f; curScale = Vector2.one;
+        shot = null; shotHold = false; shotTime = loopTime = curAngle = bounceTimer = 0f; facing = 1f; curScale = Vector2.one;
 
-        if (frames.HasValue) StopFrames();
+        if (kind != FrameKind.None) StopFrames();
 
         if (GM != null && GM.Player.IsBound)
-        { GM.Player.Visual.localScale = Vector3.one; GM.Player.Visual.localRotation = Quaternion.identity; }
+        {
+            GM.Player.Visual.localScale = Vector3.one; GM.Player.Visual.localRotation = Quaternion.identity;
+            GM.Player.Visual.localPosition = visualBase;
+        }
     }
 }

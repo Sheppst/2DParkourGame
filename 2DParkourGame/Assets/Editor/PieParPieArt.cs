@@ -65,7 +65,7 @@ public static class PieParPieArt
 
             foreach (string d in new[] { SpriteDir, GroundDir, PoseDir, TileDir, PaletteDir }) Directory.CreateDirectory(d);
 
-            WriteGroundPngs(); WriteObjectPngs(); WritePosePngs();
+            WriteGroundPngs(); WriteObjectPngs(); WritePosePngs(); WriteRigPngs();
         }
         finally
         { AssetDatabase.StopAssetEditing(); }
@@ -563,6 +563,308 @@ public static class PieParPieArt
     /// <summary>Animations image par image du joueur, par nom de fichier.</summary>
     static readonly (string name, Pose[] poses)[] PoseClips = { ("Jump", JumpPoses), ("Impale", ImpalePoses) };
 
+    // ------------------------------------------------------------------ Poses en batonnets (croquis valides du dossier Croquis)
+
+    /// <summary>Cote de la toile d'une pose en batonnets (le corps peut s'allonger ou se coucher).</summary>
+    const int RigSize = 64;
+    /// <summary>Hauteur du sol dans la toile d'une pose en batonnets (pixels).</summary>
+    const int RigGround = 8;
+    /// <summary>Position X du bassin, qui est aussi celle du pivot.</summary>
+    const float RigHipX = RigSize * 0.5f;
+    /// <summary>Longueurs en pixels : buste (bassin a cou), epaule sur le buste, bras, avant-bras, cuisse, tibia, pied.</summary>
+    const float RigTorso = 7f, RigShoulder = 5.5f, RigUpperArm = 3f, RigForearm = 3f, RigThigh = 4.5f, RigShin = 4f, RigFoot = 2f;
+    /// <summary>Demi-epaisseurs en pixels : buste, bras, jambe, chaussure.</summary>
+    const float RigTorsoR = 3.1f, RigArmR = 1.1f, RigLegR = 1.4f, RigShoeR = 1.2f;
+    /// <summary>Hauteur du bassin quand le joueur est debout, jambes tendues (pixels).</summary>
+    const float RigHipHeight = RigThigh + RigShin + RigLegR;
+    /// <summary>Pixels par unite des croquis, pour la hauteur des pieds des poses posees au sol.</summary>
+    const float RigLiftScale = 8f;
+    /// <summary>Hauteur (unites des croquis) a partir de laquelle une pose est en l'air : bassin a hauteur fixe.</summary>
+    const float RigAirLift = 0.3f;
+    /// <summary>Point d'attache de la tete dans la grille du personnage (bas du cou, x vers la droite, y vers le bas).</summary>
+    static readonly Vector2 RigNeckInGrid = new(7f, 14f);
+    /// <summary>Pas d'arrondi de la rotation de la tete (degres) ; en dessous de la moitie, la tete reste droite.</summary>
+    const float RigHeadStep = 15f;
+
+    /// <summary>Pose en batonnets d'un croquis. Angles en degres depuis la verticale vers le bas, positif = vers l'avant.
+    /// Bras (epaule, pli du coude), jambe (hanche, pli du genou), Lean = bas du dos, Bend = pli du dos, Head = tete en plus,
+    /// Lift = hauteur des pieds en unites des croquis (null = pose au sol).</summary>
+    readonly struct Stick
+    {
+        /// <summary>Inclinaison du bas du dos vers l'avant.</summary>
+        public readonly float Lean;
+        /// <summary>Pli du dos : le haut du dos penche de cet angle en plus.</summary>
+        public readonly float Bend;
+        /// <summary>Inclinaison de la tete en plus du haut du dos.</summary>
+        public readonly float Head;
+        /// <summary>Bras avant (visible) et arriere (cache) : angle de l'epaule, pli du coude.</summary>
+        public readonly Vector2 ArmF, ArmB;
+        /// <summary>Jambe avant (visible) et arriere (cachee) : angle de la hanche, pli du genou.</summary>
+        public readonly Vector2 LegF, LegB;
+        /// <summary>Hauteur des pieds en unites des croquis (null = pose au sol, calee automatiquement).</summary>
+        public readonly float? Lift;
+
+        /// <summary>Cree une pose.</summary>
+        public Stick(float lean, float bend, float head, Vector2 armF, Vector2 armB, Vector2 legF, Vector2 legB, float? lift)
+        { Lean = lean; Bend = bend; Head = head; ArmF = armF; ArmB = armB; LegF = legF; LegB = legB; Lift = lift; }
+
+        /// <summary>Meme pose avec bras et jambes echanges (l'autre pas d'un cycle).</summary>
+        public Stick Swap() => new(Lean, Bend, Head, ArmB, ArmF, LegB, LegF, Lift);
+        /// <summary>Meme pose avec seulement les jambes echangees.</summary>
+        public Stick SwapLegs() => new(Lean, Bend, Head, ArmF, ArmB, LegB, LegF, Lift);
+    }
+
+    /// <summary>Raccourci de creation d'une pose (memes parametres que croquis.py).</summary>
+    static Stick P(float lean, (float, float) aF, (float, float) aB, (float, float) lF, (float, float) lB, float head = 0f, float? lift = null, float bend = 0f)
+        => new(lean, bend, head, new(aF.Item1, aF.Item2), new(aB.Item1, aB.Item2), new(lF.Item1, lF.Item2), new(lB.Item1, lB.Item2), lift);
+
+    /// <summary>Cycle de 8 images : 4 poses puis les memes avec l'autre jambe (legsOnly : les bras ne s'echangent pas).</summary>
+    static Stick[] Cycle(bool legsOnly, params Stick[] half)
+    {
+        var r = new Stick[half.Length * 2];
+
+        for (int i = 0; i < half.Length; i++)
+        { r[i] = half[i]; r[i + half.Length] = legsOnly ? half[i].SwapLegs() : half[i].Swap(); }
+
+        return r;
+    }
+
+    /// <summary>Debut commun des deux chutes : debut de chute puis bras en T, coudes plies.</summary>
+    static readonly Stick[] FallStart =
+    {
+        P(0, (30, 30), (20, 30), (10, 20), (-10, 30), lift: 0.4f), P(0, (80, 30), (70, 30), (15, 35), (-15, 40), lift: 0.4f),
+        P(-3, (100, 35), (-80, 30), (20, 40), (-20, 50), 15, 0.4f), P(-3, (106, 28), (-74, 36), (10, 50), (-25, 35), 15, 0.4f),
+    };
+
+    /// <summary>Animations en batonnets du joueur, par nom de fichier (une transition = 2 images).</summary>
+    static readonly (string name, Stick[] poses)[] RigClips =
+    {
+        ("Walk", Cycle(false,
+            P(3, (-20, 10), (20, 15), (25, 0), (-20, 10)), P(3, (-14, 12), (14, 15), (15, 15), (-22, 15)),
+            P(3, (-3, 10), (3, 10), (0, 5), (10, 55)), P(4, (10, 12), (-10, 10), (-15, 0), (25, 25)))),
+        ("Run", Cycle(false,
+            P(14, (-40, 90), (35, 85), (22, 10), (-35, 70)), P(15, (-15, 95), (15, 90), (5, 35), (15, 110)),
+            P(16, (35, 80), (-35, 95), (-35, 5), (55, 85)), P(15, (40, 80), (-40, 95), (-25, 65), (45, 45), lift: 0.06f))),
+        ("Sneak", Cycle(true,
+            P(15, (25, 45), (14, 55), (22, 22), (-5, 15), -5, bend: 35), P(15, (27, 45), (16, 55), (18, 20), (-3, 18), -5, bend: 35),
+            P(16, (24, 45), (13, 55), (10, 18), (0, 30), -5, bend: 35), P(16, (23, 47), (13, 53), (5, 15), (18, 50), -5, bend: 35))),
+        ("JumpWalk", new[] {
+            P(8, (-45, 15), (-30, 20), (5, 35), (-22, 30)), P(6, (40, 30), (25, 35), (-20, 5), (40, 75), lift: 0.04f),
+            P(5, (120, 20), (100, 25), (-25, 40), (50, 85), lift: 0.5f), P(4, (95, 30), (70, 35), (-15, 70), (45, 90), lift: 0.85f),
+            P(3, (65, 40), (-35, 30), (-30, 50), (35, 30), lift: 1.05f), P(3, (40, 45), (-20, 35), (-10, 45), (25, 25), lift: 1.1f) }),
+        ("JumpRun", new[] {
+            P(14, (-55, 70), (40, 80), (30, 10), (-40, 45)), P(16, (75, 50), (-60, 60), (-30, 0), (70, 90), lift: 0.05f),
+            P(20, (95, 30), (-75, 40), (-45, 40), (75, 70), lift: 0.5f), P(22, (70, 25), (-45, 30), (-40, 65), (80, 40), lift: 0.85f),
+            P(25, (50, 15), (-25, 45), (-50, 90), (85, 15), lift: 1.05f), P(15, (30, 35), (5, 40), (-20, 60), (60, 20), lift: 1f) }),
+        ("FallLight", FallStart),
+        ("FallStrong", Concat(FallStart,
+            P(-25, (115, 40), (-105, 30), (40, 50), (25, 60), -5, 0.4f), P(-40, (130, 35), (-120, 25), (60, 60), (45, 70), -5, 0.4f),
+            P(-60, (160, 20), (-160, -20), (105, 70), (90, 80), 10, 0.4f), P(-65, (170, 12), (-168, -12), (115, 80), (100, 85), 15, 0.4f))),
+        ("Land", new[] {
+            P(2, (95, 30), (-75, 30), (10, 5), (-5, 10), lift: 0.12f), P(4, (65, 30), (-45, 25), (8, 10), (-5, 15)),
+            P(15, (30, 30), (20, 30), (35, 70), (25, 80)), P(25, (40, 40), (30, 40), (45, 95), (35, 100)),
+            P(10, (15, 20), (10, 20), (20, 40), (15, 45)), P(3, (-5, 10), (5, 10), (3, 3), (-3, 3)) }),
+        ("Crash", new[] {
+            P(-60, (150, 30), (-150, -20), (110, 75), (95, 85), 10), P(-85, (175, 40), (-115, -10), (140, 110), (125, 115), 5),
+            P(-15, (-30, 10), (-40, 10), (130, 95), (118, 85)), P(25, (35, 20), (25, 20), (10, 110), (0, 100)),
+            P(50, (20, 0), (10, 0), (10, 100), (0, 95)), P(65, (8, 0), (-4, 0), (0, 90), (6, 95), 10),
+            P(40, (15, 0), (5, 0), (10, 100), (0, 90)), P(5, (-5, 15), (5, 15), (3, 10), (-3, 10)) }),
+    };
+
+    /// <summary>Concatene des poses.</summary>
+    static Stick[] Concat(Stick[] first, params Stick[] rest)
+    {
+        var r = new List<Stick>(first);
+        r.AddRange(rest);
+
+        return r.ToArray();
+    }
+
+    /// <summary>Champ SpriteClip du PlayerAnimator qui recoit chaque animation (en batonnets ou en morceaux).</summary>
+    static readonly Dictionary<string, string> ClipFields = new()
+    {
+        ["Jump"] = "jumpInPlace", ["Impale"] = "impale", ["Walk"] = "walkFrames", ["Run"] = "runFrames", ["Sneak"] = "sneakFrames",
+        ["JumpWalk"] = "jumpWalkFrames", ["JumpRun"] = "jumpRunFrames", ["FallLight"] = "fallLightFrames", ["FallStrong"] = "fallStrongFrames",
+        ["Land"] = "landFrames", ["Crash"] = "crashFrames",
+    };
+
+    /// <summary>Direction d'un angle (degres depuis la verticale) vers le haut.</summary>
+    static Vector2 Up(float deg) => new(Mathf.Sin(deg * Mathf.Deg2Rad), Mathf.Cos(deg * Mathf.Deg2Rad));
+
+    /// <summary>Direction d'un angle (degres depuis la verticale) vers le bas.</summary>
+    static Vector2 Down(float deg) => new(Mathf.Sin(deg * Mathf.Deg2Rad), -Mathf.Cos(deg * Mathf.Deg2Rad));
+
+    /// <summary>Segment epais (capsule) d'un membre, de couleur unie.</summary>
+    readonly struct Seg
+    {
+        /// <summary>Extremites du segment.</summary>
+        public readonly Vector2 A, B;
+        /// <summary>Demi-epaisseur.</summary>
+        public readonly float R;
+        /// <summary>Couleur de remplissage.</summary>
+        public readonly Color32 Col;
+
+        /// <summary>Cree un segment.</summary>
+        public Seg(Vector2 a, Vector2 b, float r, char col) { A = a; B = b; R = r; Col = CharColors[col]; }
+    }
+
+    /// <summary>Squelette d'une pose en pixels, bassin a l'origine (y vers le haut).</summary>
+    readonly struct Skeleton
+    {
+        /// <summary>Points du buste : milieu du dos, cou, epaules.</summary>
+        public readonly Vector2 Mid, Neck, Shoulder;
+        /// <summary>Angle du haut du dos et de la tete (degres).</summary>
+        public readonly float Top, HeadAngle;
+        /// <summary>Bras : coude et main ; jambes : genou, cheville, bout du pied.</summary>
+        public readonly Vector2[] ArmF, ArmB, LegF, LegB;
+
+        /// <summary>Calcule le squelette d'une pose.</summary>
+        public Skeleton(Stick s)
+        {
+            Top = s.Lean + s.Bend; HeadAngle = Top + s.Head;
+            Mid = Up(s.Lean) * (RigTorso * 0.5f); Neck = Mid + Up(Top) * (RigTorso * 0.5f); Shoulder = Mid + Up(Top) * (RigShoulder - RigTorso * 0.5f);
+            ArmF = Arm(Shoulder, s.ArmF); ArmB = Arm(Shoulder, s.ArmB); LegF = Leg(s.LegF); LegB = Leg(s.LegB);
+        }
+
+        /// <summary>Coude et main d'un bras.</summary>
+        static Vector2[] Arm(Vector2 sh, Vector2 a) { Vector2 e = sh + Down(a.x) * RigUpperArm; return new[] { e, e + Down(a.x + a.y) * RigForearm }; }
+
+        /// <summary>Genou, cheville et bout du pied d'une jambe (le pied part a 90 degres du tibia, vers l'avant).</summary>
+        static Vector2[] Leg(Vector2 l)
+        {
+            Vector2 k = Down(l.x) * RigThigh, d = Down(l.x - l.y), a = k + d * RigShin;
+
+            return new[] { k, a, a + new Vector2(-d.y, d.x) * RigFoot };
+        }
+
+        /// <summary>Point le plus bas du corps (membres et tete approchee par un disque).</summary>
+        public float Lowest()
+        {
+            float low = -RigTorsoR;
+
+            foreach (Vector2[] limb in new[] { ArmF, ArmB }) foreach (Vector2 p in limb) low = Mathf.Min(low, p.y - RigArmR);
+            foreach (Vector2[] limb in new[] { LegF, LegB }) foreach (Vector2 p in limb) low = Mathf.Min(low, p.y - RigLegR);
+
+            low = Mathf.Min(low, Mid.y - RigTorsoR, Neck.y - RigTorsoR);
+
+            return Mathf.Min(low, (Neck + Up(HeadAngle) * 7f).y - 7f);
+        }
+    }
+
+    /// <summary>Ecrit le corps et l'echarpe de chaque image des animations en batonnets.</summary>
+    static void WriteRigPngs()
+    {
+        foreach ((string name, Stick[] poses) in RigClips)
+            for (int i = 0; i < poses.Length; i++)
+            {
+                var body = new Canvas(RigSize, RigSize); var scarf = new Canvas(RigSize, RigSize);
+
+                DrawRig(body, scarf, poses[i]);
+                WritePng(PosePath("Player", name, i), body); WritePng(PosePath("Scarf", name, i), scarf);
+            }
+    }
+
+    /// <summary>Dessine une pose : bras cache, jambe cachee, jambe visible, buste, tete, bras visible ; echarpe sur sa propre toile.</summary>
+    static void DrawRig(Canvas body, Canvas scarf, Stick s)
+    {
+        var k = new Skeleton(s);
+        float low = k.Lowest();
+        bool air = s.Lift.HasValue && s.Lift.Value >= RigAirLift;
+        float hipY = air ? Mathf.Max(RigGround + RigHipHeight, 1f - low) : RigGround - low + (s.Lift ?? 0f) * RigLiftScale;
+        Vector2 o = new(RigHipX, hipY);
+
+        Layer(body, ArmSegs(o, k, k.ArmB, 't', 's'));
+        Layer(body, LegSegs(o, k.LegB, 'p', 'b'));
+        Layer(body, LegSegs(o, k.LegF, 'P', 'B'));
+
+        Vector2 up = Up(s.Lean), top = Up(k.Top);
+        Layer(body, new Seg(o, o + up * 1.5f, RigTorsoR, 'P'), new Seg(o + up * 1.5f, o + k.Mid, RigTorsoR, 'T'),
+            new Seg(o + k.Mid, o + k.Neck - top * 2.5f, RigTorsoR, 'T'));
+
+        float head = Mathf.Abs(k.HeadAngle) < RigHeadStep * 0.5f ? 0f : Mathf.Round(k.HeadAngle / RigHeadStep) * RigHeadStep;
+        DrawRotated(body, Rows(0, 14), 0, o + k.Neck, head);
+        DrawRotated(scarf, ScarfRows, ScarfRow, o + k.Neck, head);
+
+        Layer(body, ArmSegs(o, k, k.ArmF, 'T', 'S'));
+    }
+
+    /// <summary>Segments d'un bras : manche puis main et avant-bras en peau.</summary>
+    static Seg[] ArmSegs(Vector2 o, Skeleton k, Vector2[] a, char sleeve, char skin)
+        => new[] { new Seg(o + k.Shoulder, o + a[0], RigArmR, sleeve), new Seg(o + a[0], o + a[1], RigArmR, skin) };
+
+    /// <summary>Segments d'une jambe : cargo, puis chaussure en bas du tibia et sur le pied.</summary>
+    static Seg[] LegSegs(Vector2 o, Vector2[] l, char pants, char shoe)
+    {
+        Vector2 back = (l[0] - l[1]).normalized * 1.2f;
+
+        return new[] { new Seg(o, o + l[0], RigLegR, pants), new Seg(o + l[0], o + l[1], RigLegR, pants),
+            new Seg(o + l[1] + back, o + l[1], RigLegR, shoe), new Seg(o + l[1], o + l[2], RigShoeR, shoe) };
+    }
+
+    /// <summary>Peint un groupe de segments avec un contour commun (le contour separe ce groupe de ce qui est derriere).</summary>
+    static void Layer(Canvas c, params Seg[] segs)
+    {
+        var fill = new Color32[c.W * c.H]; var inside = new bool[c.W * c.H];
+
+        foreach (Seg s in segs)
+        {
+            int x0 = Mathf.FloorToInt(Mathf.Min(s.A.x, s.B.x) - s.R), x1 = Mathf.CeilToInt(Mathf.Max(s.A.x, s.B.x) + s.R);
+            int y0 = Mathf.FloorToInt(Mathf.Min(s.A.y, s.B.y) - s.R), y1 = Mathf.CeilToInt(Mathf.Max(s.A.y, s.B.y) + s.R);
+
+            for (int y = Mathf.Max(0, y0); y <= Mathf.Min(c.H - 1, y1); y++)
+                for (int x = Mathf.Max(0, x0); x <= Mathf.Min(c.W - 1, x1); x++)
+                {
+                    if (SegDistance(new Vector2(x + 0.5f, y + 0.5f), s.A, s.B) > s.R) continue;
+
+                    inside[y * c.W + x] = true; fill[y * c.W + x] = s.Col;
+                }
+        }
+
+        Color32 line = CharColors['K'];
+
+        for (int y = 0; y < c.H; y++)
+            for (int x = 0; x < c.W; x++)
+            {
+                if (inside[y * c.W + x]) continue;
+
+                bool edge = (x > 0 && inside[y * c.W + x - 1]) || (x < c.W - 1 && inside[y * c.W + x + 1])
+                    || (y > 0 && inside[(y - 1) * c.W + x]) || (y < c.H - 1 && inside[(y + 1) * c.W + x]);
+
+                if (edge) c.Set(x, y, line);
+            }
+
+        for (int i = 0; i < inside.Length; i++)
+        { if (inside[i]) c.Px[i] = fill[i]; }
+    }
+
+    /// <summary>Distance d'un point a un segment.</summary>
+    static float SegDistance(Vector2 p, Vector2 a, Vector2 b)
+    {
+        Vector2 ab = b - a;
+        float t = ab.sqrMagnitude > 0f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude) : 0f;
+
+        return Vector2.Distance(p, a + ab * t);
+    }
+
+    /// <summary>Dessine des lignes de la grille du personnage (la premiere a la ligne firstRow) tournees autour du cou,
+    /// au point at de la toile (angle en degres, positif = vers l'avant). Plus proche voisin : aucune couleur inventee.</summary>
+    static void DrawRotated(Canvas c, string[] rows, int firstRow, Vector2 at, float deg)
+    {
+        float r = deg * Mathf.Deg2Rad, cs = Mathf.Cos(r), sn = Mathf.Sin(r);
+        const int ext = 24;
+
+        for (int y = Mathf.FloorToInt(at.y) - ext; y <= Mathf.CeilToInt(at.y) + ext; y++)
+            for (int x = Mathf.FloorToInt(at.x) - ext; x <= Mathf.CeilToInt(at.x) + ext; x++)
+            {
+                float vx = x + 0.5f - at.x, vy = y + 0.5f - at.y;
+                int gx = Mathf.FloorToInt(RigNeckInGrid.x + vx * cs - vy * sn), gy = Mathf.FloorToInt(RigNeckInGrid.y - (vx * sn + vy * cs)) - firstRow;
+
+                if (gy < 0 || gy >= rows.Length || gx < 0 || gx >= rows[gy].Length) continue;
+
+                if (CharColors.TryGetValue(rows[gy][gx], out Color32 col)) c.Set(x, y, col);
+            }
+    }
+
     /// <summary>Chemin du PNG d'une image d'animation (what = Player ou Scarf).</summary>
     static string PosePath(string what, string clip, int i) => $"{PoseDir}/{what}_{clip}_{i}.png";
 
@@ -673,7 +975,7 @@ public static class PieParPieArt
         };
     }
 
-    /// <summary>Importe les images d'animation (pivot aux pieds), par nom de clip : corps et echarpe.</summary>
+    /// <summary>Importe les images d'animation (pivot aux pieds), en morceaux puis en batonnets, par nom de clip : corps et echarpe.</summary>
     static Dictionary<string, (Sprite[] body, Sprite[] scarf)> ImportPoses()
     {
         var feet = new Vector2(0.5f, (float)M / C);
@@ -685,6 +987,18 @@ public static class PieParPieArt
 
             for (int i = 0; i < poses.Length; i++)
             { body[i] = ImportSprite(PosePath("Player", name, i), feet); scarf[i] = ImportSprite(PosePath("Scarf", name, i), feet); }
+
+            d[name] = (body, scarf);
+        }
+
+        var rigFeet = new Vector2(0.5f, (float)RigGround / RigSize);
+
+        foreach ((string name, Stick[] poses) in RigClips)
+        {
+            var body = new Sprite[poses.Length]; var scarf = new Sprite[poses.Length];
+
+            for (int i = 0; i < poses.Length; i++)
+            { body[i] = ImportSprite(PosePath("Player", name, i), rigFeet); scarf[i] = ImportSprite(PosePath("Scarf", name, i), rigFeet); }
 
             d[name] = (body, scarf);
         }
@@ -856,7 +1170,12 @@ public static class PieParPieArt
 
             var so = new SerializedObject(gm);
             const string anim = "<Player>k__BackingField.<Animator>k__BackingField.";
-            SetClip(so, anim + "jumpInPlace", poses["Jump"]); SetClip(so, anim + "impale", poses["Impale"]);
+            foreach ((string clip, string field) in ClipFields)
+            {
+                if (poses.TryGetValue(clip, out var frames)) SetClip(so, anim + field, frames);
+                else Debug.LogWarning($"[PieParPieArt] Images de l'animation {clip} introuvables.");
+            }
+
             so.ApplyModifiedPropertiesWithoutUndo();
 
             LinkRenderers(root.GetComponentInChildren<SceneLinker>(true));
