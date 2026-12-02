@@ -62,12 +62,13 @@ Le modèle vient des exemples de l'utilisateur dans `Assets/Scenes/--TEST--`.
 | `InputManager` (`GM.Inputs`) | — | Actions de l'Input System créées en code et rangées dans des variables (MoveX, JumpPressed/Held, RunHeld, SneakHeld, InteractPressed, ExitPressed). Réassignation sauvegardée dans PlayerPrefs. |
 | `PlayerManager` (`GM.Player`) | `PlayerController`, `PlayerAnimator`, `PlayerMechanism`, `PlayerDeath`, `PlayerScarf` | Déplacement ; animations par scale/rotation ; écrasement, interaction, détection par overlap box ; `PlayerDeath` est le point d'entrée unique de la mort (`Kill(source)`), qui refuse les doublons (déjà mort, réapparition, pause, gel, niveau fini). |
 | `EntityManager` (`GM.Entities`) | — | Liste des entités, activation/désactivation sur demande ou selon la distance au joueur (objet entier), compteur `Coins`. |
-| `LevelManager` (`GM.Level`) | — | Sauvegarde JSON, retour à la dernière sauvegarde, fin de niveau. Fichier `SaveSystem.cs` : `SaveData` et lecture/écriture sécurisées. |
+| `LevelManager` (`GM.Level`) | — | Sauvegarde JSON, retour à la dernière sauvegarde, fin de niveau, liste et enchaînement des niveaux. Fichier `SaveSystem.cs` : `SaveData` et lecture/écriture sécurisées ; `LevelList.cs` : `LevelEntry` et `LevelOrder`. |
 | `CameraManager` (`GM.Cam`) | `CameraFollow`, `CameraEffects` | Coulissement de la caméra ; effets gel du temps / tremblement / flash (`FreezeSettings`, `ShakeSettings`, `FlashSettings` et `CameraEffect` qui les combine). Ajouté comme racine 1 de ma propre initiative, non prévu par la spec. |
 
 Racines indépendantes :
 - `SceneLinker` : fournit au GameManager persistant les objets de la scène (joueur, visuel, sprites du corps et de l'écharpe, caméra, image de flash, menus, texte de fin) et dessine le gizmo du coyote time.
 - `Entity` (abstraite), avec `Trap` (tue), `Coin` (ramassée), `Finish` (fin de niveau) et `SpikeStrip` (bande de piques). Le collider doit être en trigger et sur le même objet. Hook `Prepare()` appelé au début d'`Init`.
+- `PlayerStart` : point de départ du joueur (pieds), gizmo à la taille du collider avec l'étiquette « Position Joueur » ; le `LevelManager` y place le joueur au Bind.
 - `BlockZone` : fait son propre overlap, l'affiche en gizmo et signale au LevelManager que la sauvegarde est interdite.
 - `MainMenu`, `PauseMenu`, `SettingsMenu`, `CardDisintegration`.
 - Interface `IInteractable` : aucune implémentation pour l'instant.
@@ -77,10 +78,11 @@ Ordre dans `GameManager.Update` : Inputs → touche Échap (pause) → Player �
 ## Dossiers (`2DParkourGame/Assets/`)
 - `Scripts/Core` : GameManager, InputManager, SceneLinker.
 - `Scripts/Player`, `Scripts/Entities`, `Scripts/Level`, `Scripts/Camera`, `Scripts/UI` : voir le tableau ci-dessus (`Scripts/UI` contient aussi `CardDisintegration` et `PixelChunksGraphic`).
-- `Editor/PieParPieSetup.cs` : outil de setup des scènes.
+- `Editor/PieParPieSetup.cs` : outil de setup des scènes. `Editor/PieParPieLevels.cs` (menu **PieParPie > Setup Levels**, `RunBatch`) : remplit les scènes de `Scenes/Levels` avec ce qui leur manque (GameManager, Grid/Ground avec un petit sol, Entities, Global Light 2D, Finish, PlayerStart), supprime leur caméra seule, ajoute un PlayerStart à Game, remplit la liste des niveaux si elle est vide, Build Settings = MainMenu puis les niveaux. N'écrase rien. `Editor/LevelEntryDrawer.cs` : une entrée de la liste sur une ligne (numéro, scène).
 - `Scenes/` :
   - `MainMenu.unity` : menu principal, première scène du build ;
-  - `Game.unity` : niveau de jeu, deuxième scène du build ;
+  - `Levels/Level 1` à `Level 10` : les niveaux, créés par l'utilisateur et préparés par `PieParPieLevels` ;
+  - `Game.unity` : niveau de test, hors build et hors liste (aucune sauvegarde écrite sur le disque) ;
   - `Test_Scene.unity` : bac à sable de l'utilisateur, hors du build ;
   - `--TEST--/` : exemples Racine de l'utilisateur.
 - `Prefabs/` : GameManager (avec joueur, caméra, UI, EventSystem, SceneLinker), SpikeStrip, Trap, Coin (sprite généré), Finish (placeholder).
@@ -105,7 +107,11 @@ Ordre dans `GameManager.Update` : Inputs → touche Échap (pause) → Player �
 - **Sauvegarde** :
   - une seule écriture, à la première frame où le joueur est au sol, immobile, a bougé à la frame précédente, n'est pas dans une BlockZone et n'est ni mort ni arrivé ;
   - fichier JSON dans `persistentDataPath/save.json`, écrit via un fichier temporaire pour ne jamais laisser un fichier à moitié écrit.
-- **Finish** : message central, retour au menu après `finishDelay`, sauvegarde marquée `Finished`. Dans le menu, Continuer est alors verrouillé avec un message ; il est masqué s'il n'y a pas de sauvegarde.
+- **Niveaux** (choix de l'utilisateur) :
+  - liste `levels` du `LevelManager` (prefab GameManager), entrées `{ scène, numéro }`, numéros à partir de 1, trous gardés ;
+  - dans l'éditeur, 1 s après la dernière modification (`OnValidate` du GameManager), une entrée qui prend un numéro déjà pris pousse de +1 toutes les autres de ce numéro ou plus, puis la liste est triée et ses scènes ajoutées aux Build Settings ;
+  - fin de niveau : message, puis niveau suivant après `finishDelay` ; après le dernier de la liste, retour au menu.
+- **Sauvegarde et niveaux** : `SaveData.Level` (chemin de la scène) et `HasPosition`. En arrivant dans un niveau, la sauvegarde repart de son PlayerStart. Au Finish, elle passe au départ du niveau suivant ; seul le dernier niveau de la liste la marque `Finished` (Continuer verrouillé avec un message, masqué sans sauvegarde). Continuer ouvre le niveau sauvegardé à la dernière position. Tout nouveau paramètre utile d'une scène à l'autre doit être ajouté à la sauvegarde (consigne de l'utilisateur).
 - **Caméra** :
   - limites = côtés du cadre × (1 − `reduction`), avec un easing exponentiel ;
   - retour au point de ralliement (au-dessus de la tête) après `returnDelay` d'immobilité, interrompu si le joueur bouge ;
@@ -150,6 +156,8 @@ Ordre dans `GameManager.Update` : Inputs → touche Échap (pause) → Player �
 - Pas de `.gitattributes` : mes fichiers sont en fins de ligne LF, ceux de l'utilisateur en CRLF.
 - Sur l'ancien PC, `git fetch` a échoué sur une erreur de certificat SSL (« unable to get local issuer certificate »).
 - Deux entités à la même position ont le même identifiant de sauvegarde ; un avertissement s'affiche.
+- `PieParPieSetup` remet encore `Game` dans les Build Settings s'il est relancé : relancer ensuite `PieParPie > Setup Levels`.
+- La liste des niveaux stocke le chemin des scènes : renommer ou déplacer une scène casse son entrée (affichée en rouge dans l'Inspector).
 
 ## Reste à faire (par priorité)
 1. Animations en bâtonnets : faire valider en jeu par l'utilisateur (poses, durées des images, garder ou non les scale/rotation).
@@ -162,4 +170,5 @@ Ordre dans `GameManager.Update` : Inputs → touche Échap (pause) → Player �
    - les touches en AZERTY réel.
 3. Brancher les effets de caméra sur des événements du jeu, seulement si l'utilisateur le demande (il n'existe que l'API `GM.Cam.Effects.Play(...)`).
 4. Créer de vrais objets interactifs implémentant `IInteractable`, seulement si l'utilisateur le demande.
-5. Remplacer les placeholders (sprites, tiles) et vrai level design, à la main de l'utilisateur.
+5. Remplacer les placeholders (sprites, tiles) et vrai level design, à la main de l'utilisateur (10 niveaux prêts dans `Scenes/Levels`).
+6. Plus tard, sur demande : cartes de récompense de fin de niveau, difficultés 0 à 9 de Notion.

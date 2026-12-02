@@ -4973,7 +4973,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::GameManager
   menuScene: MainMenu
-  gameScene: Game
   <Player>k__BackingField:
     <Controller>k__BackingField:
       walkSpeed: 4
@@ -5253,6 +5252,27 @@ MonoBehaviour:
   <Level>k__BackingField:
     finishMessage: Niveau termine !
     finishDelay: 2.5
+    levels:
+    - ScenePath: Assets/Scenes/Levels/Level 1.unity
+      Number: 1
+    - ScenePath: Assets/Scenes/Levels/Level 2.unity
+      Number: 2
+    - ScenePath: Assets/Scenes/Levels/Level 3.unity
+      Number: 3
+    - ScenePath: Assets/Scenes/Levels/Level 4.unity
+      Number: 4
+    - ScenePath: Assets/Scenes/Levels/Level 5.unity
+      Number: 5
+    - ScenePath: Assets/Scenes/Levels/Level 6.unity
+      Number: 6
+    - ScenePath: Assets/Scenes/Levels/Level 7.unity
+      Number: 7
+    - ScenePath: Assets/Scenes/Levels/Level 8.unity
+      Number: 8
+    - ScenePath: Assets/Scenes/Levels/Level 9.unity
+      Number: 9
+    - ScenePath: Assets/Scenes/Levels/Level 10.unity
+      Number: 10
   <Cam>k__BackingField:
     <Follow>k__BackingField:
       headOffset: {x: 0, y: 0.5}

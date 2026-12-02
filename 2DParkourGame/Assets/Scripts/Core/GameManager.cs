@@ -10,8 +10,6 @@ public class GameManager : MonoBehaviour
 
     /// <summary>Nom de la scene du menu principal.</summary>
     [SerializeField] string menuScene = "MainMenu";
-    /// <summary>Nom de la scene de jeu.</summary>
-    [SerializeField] string gameScene = "Game";
 
     /// <summary>Racine 1 : lecture des entrees joueur.</summary>
     [field: SerializeField] public InputManager Inputs { get; private set; }
@@ -164,18 +162,36 @@ public class GameManager : MonoBehaviour
     /// <summary>Charge la scene du menu principal.</summary>
     public void LoadMenu() => LoadScene(menuScene);
 
-    /// <summary>Charge la scene de jeu (la sauvegarde est appliquee au Bind si demande).</summary>
-    public void LoadGame(bool continueSave) { Level.ContinueRequested = continueSave; LoadScene(gameScene); }
+    /// <summary>Lance la partie : niveau de la sauvegarde pour Continuer, sinon premier niveau de la liste
+    /// (la sauvegarde est appliquee au Bind si demande).</summary>
+    public void LoadGame(bool continueSave)
+    {
+        string scene = Level.StartScene(continueSave);
 
-    /// <summary>Charge une scene apres avoir verifie qu'elle est dans les Build Settings.</summary>
+        if (string.IsNullOrEmpty(scene))
+        { Debug.LogError("[GameManager] Aucun niveau dans la liste des niveaux (LevelManager)."); return; }
+
+        Level.ContinueRequested = continueSave;
+        LoadScene(scene);
+    }
+
+    /// <summary>Charge un niveau depuis son depart (enchainement apres un Finish).</summary>
+    public void LoadLevel(string scenePath) { Level.ContinueRequested = false; LoadScene(scenePath); }
+
+    /// <summary>Charge une scene (nom ou chemin) apres avoir verifie qu'elle est dans les Build Settings.</summary>
     void LoadScene(string scene)
     {
-        if (!Application.CanStreamedLevelBeLoaded(scene))
+        if (SceneUtility.GetBuildIndexByScenePath(scene) < 0 && !Application.CanStreamedLevelBeLoaded(scene))
         { Debug.LogError($"[GameManager] Scene '{scene}' absente des Build Settings."); return; }
 
         Time.timeScale = 1f;
         SceneManager.LoadScene(scene);
     }
+
+#if UNITY_EDITOR
+    /// <summary>Editeur : relaie les modifications de l'Inspector (rangement de la liste des niveaux).</summary>
+    void OnValidate() => Level?.EditorValidate(this);
+#endif
 
     /// <summary>Quitte vers le bureau (arrete le Play Mode dans l'editeur).</summary>
     public void QuitToDesktop()

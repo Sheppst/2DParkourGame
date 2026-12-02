@@ -7,11 +7,15 @@ using UnityEngine;
 [Serializable]
 public class SaveData
 {
+    /// <summary>Chemin de la scene du niveau en cours (vide : premier niveau de la liste).</summary>
+    public string Level;
+    /// <summary>Vrai si Position est valide ; faux : le joueur repart du PlayerStart du niveau.</summary>
+    public bool HasPosition;
     /// <summary>Position du joueur.</summary>
     public Vector2 Position;
     /// <summary>Identifiants des pieces obtenues.</summary>
     public List<string> Coins = new();
-    /// <summary>Vrai si le niveau a ete termine (bouton Continuer verrouille).</summary>
+    /// <summary>Vrai si le dernier niveau de la liste a ete termine (bouton Continuer verrouille).</summary>
     public bool Finished;
 }
 
