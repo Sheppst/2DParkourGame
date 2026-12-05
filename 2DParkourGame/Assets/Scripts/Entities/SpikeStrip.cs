@@ -33,6 +33,8 @@ public class SpikeStrip : Entity
     [SerializeField] LayerMask supportMask = ~0;
     /// <summary>Distance du raycast sous chaque pique pour trouver son support.</summary>
     [SerializeField, Min(0.01f)] float supportProbe = 0.1f;
+    /// <summary>Hauteur au-dessus de la base d'ou part le raycast du support (evite de partir deja dans la surface).</summary>
+    [SerializeField, Min(0f)] float supportLift = 0.02f;
     /// <summary>Ordre d'affichage des piques (negatif : derriere les tuiles du sol, a l'ordre 0).</summary>
     [SerializeField] int sortingOrder = -1;
 
@@ -144,7 +146,7 @@ public class SpikeStrip : Entity
     public static Vector2 LocalBase(int i) => new((i + 0.5f) * SpikeWidth, 0f);
 
     /// <summary>Vrai si un support solide se trouve sous la pique i, a moins de supportProbe.</summary>
-    public bool IsSupported(int i) => CastSupport(transform.TransformPoint(LocalBase(i)), 0.02f, supportProbe + 0.02f, out _);
+    public bool IsSupported(int i) => CastSupport(transform.TransformPoint(LocalBase(i)), supportLift, supportProbe + supportLift, out _);
 
     /// <summary>Cherche la surface la plus proche sous les bases des piques, de range au-dessus a range en dessous.
     /// Retourne le decalage a appliquer le long de transform.up pour poser l'origine sur cette surface.</summary>

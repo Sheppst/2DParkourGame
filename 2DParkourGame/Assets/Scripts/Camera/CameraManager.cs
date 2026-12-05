@@ -6,7 +6,7 @@ using static GameManager;
 [Serializable]
 public class CameraManager
 {
-    /// <summary>Racine 2 : suivi par coulissement.</summary>
+    /// <summary>Racine 2 : pilotage de la CinemachineCamera (gel, retour au centre, glissement).</summary>
     [field: SerializeField] public CameraFollow Follow { get; private set; }
     /// <summary>Racine 2 : effets (gel, tremblement, flash).</summary>
     [field: SerializeField] public CameraEffects Effects { get; private set; }
@@ -23,15 +23,9 @@ public class CameraManager
     /// <summary>Frame : minuteries des effets.</summary>
     internal void Tick() { if (Camera != null) Effects.Tick(); }
 
-    /// <summary>Apres le joueur : position de la camera + tremblement.</summary>
-    internal void LateTick()
-    {
-        if (Camera == null) return;
-
-        Vector2 p = Follow.LateTick() + Effects.ShakeOffset;
-        Camera.transform.position = new Vector3(p.x, p.y, Camera.transform.position.z);
-    }
+    /// <summary>Apres le joueur : reglages du suivi, avant que le CinemachineBrain place la camera.</summary>
+    internal void LateTick() { if (Camera != null) Follow.LateTick(); }
 
     /// <summary>Delie la camera (les effets en cours sont arretes).</summary>
-    internal void Unbind() { Effects.Unbind(); Camera = null; }
+    internal void Unbind() { Follow.Unbind(); Effects.Unbind(); Camera = null; }
 }

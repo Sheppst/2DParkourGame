@@ -1,62 +1,125 @@
 using System;
+using Unity.Cinemachine;
 using UnityEngine;
 using static GameManager;
 
-/// <summary>Racine 2 : coulissement de la camera quand le joueur touche les limites, et retour au centre apres immobilite.</summary>
+/// <summary>Racine 2 : pilote la CinemachineCamera de la scene. Le suivi (zone morte, amortissement, anticipation selon la vitesse,
+/// limite dure, decalage au-dessus de la tete) se regle sur son CinemachinePositionComposer. Ici : retour au centre apres
+/// immobilite, camera figee pendant une chute dans une zone de mort, glissement sans limite dure jusqu'au joueur apres une mort.</summary>
 [Serializable]
 public class CameraFollow
 {
-    /// <summary>Decalage du point de ralliement au-dessus de la tete du joueur.</summary>
-    [SerializeField] Vector2 headOffset = new(0f, 0.5f);
-    /// <summary>Reduction des cotes du cadre pour former les limites (0 = bords de l'ecran, 1 = centre).</summary>
-    [SerializeField, Range(0f, 1f)] float reduction = 0.6f;
-    /// <summary>Quantite d'easing du coulissement (plus haut = plus rapide).</summary>
-    [SerializeField, Min(0f)] float easing = 6f;
-    /// <summary>Temps d'immobilite avant le retour au centre (s).</summary>
+    /// <summary>Temps d'immobilite au sol avant le retour au centre (s).</summary>
     [SerializeField, Min(0f)] float returnDelay = 1.5f;
-    /// <summary>Quantite d'easing du retour au centre.</summary>
-    [SerializeField, Min(0f)] float returnEasing = 2.5f;
+    /// <summary>Amortissement du composer pendant le retour au centre (s, plus haut = plus lent).</summary>
+    [SerializeField] Vector3 returnDamping = new(1.8f, 1.8f, 0f);
+    /// <summary>Camera en perspective seulement : demi-hauteur visible utilisee pour savoir si le joueur est revenu dans la limite dure.</summary>
+    [SerializeField, Min(0.01f)] float perspectiveHalfHeight = 5f;
 
-    /// <summary>Centre de la camera sans tremblement.</summary>
-    Vector2 center;
+    /// <summary>CinemachineCamera liee (null hors scene de jeu ou si absente).</summary>
+    CinemachineCamera cam;
+    /// <summary>Composer de position de la camera liee.</summary>
+    CinemachinePositionComposer composer;
+    /// <summary>Amortissement regle dans l'Inspector du composer.</summary>
+    Vector3 baseDamping;
+    /// <summary>Zone morte activee dans l'Inspector du composer.</summary>
+    bool baseDeadZone;
+    /// <summary>Limite dure activee dans l'Inspector du composer.</summary>
+    bool baseHardLimits;
     /// <summary>Temps d'immobilite du joueur.</summary>
     float idle;
-
-    /// <summary>Point de ralliement : legerement au-dessus de la tete du joueur.</summary>
-    Vector2 Anchor => GM.Player.Head + headOffset;
+    /// <summary>Vrai pendant le glissement vers le joueur apres une mort (limite dure suspendue).</summary>
+    bool regaining;
+    /// <summary>Vrai pendant une chute dans une zone de mort (camera sans cible).</summary>
+    bool frozen;
+    /// <summary>Etat deja ecrit dans le composer : 0 normal, 1 retour au centre, 2 glissement, 3 les deux ; -1 a reecrire.</summary>
+    int applied = -1;
 
     /// <summary>Initialisation independante de la scene.</summary>
-    internal void Awake() => idle = 0f;
+    internal void Awake() { idle = 0f; regaining = frozen = false; applied = -1; }
 
-    /// <summary>Place directement la camera sur le point de ralliement.</summary>
-    internal void Bind() { center = Anchor; idle = 0f; }
-
-    /// <summary>Calcule le nouveau centre de la camera.</summary>
-    internal Vector2 LateTick()
+    /// <summary>Lie la CinemachineCamera du SceneLinker, lui donne le joueur pour cible et la place directement dessus.</summary>
+    internal void Bind()
     {
-        Camera cam = GM.Cam.Camera;
-        PlayerController c = GM.Player.Controller;
-        float dt = Time.deltaTime;
-        Vector2 a = Anchor;
+        Awake();
+        cam = GM.Linker.FollowCamera; composer = null;
 
-        idle = c.IsMoving || !c.IsGrounded ? 0f : idle + dt;
-        bool back = idle >= returnDelay;
-        Vector2 target = back ? a : Slide(a, cam);
-        center = Vector2.Lerp(center, target, 1f - Mathf.Exp(-(back ? returnEasing : easing) * dt));
+        if (cam == null)
+        { Debug.LogWarning("[CameraFollow] Aucune FollowCamera dans le SceneLinker : la camera ne suit pas le joueur."); return; }
 
-        return center;
+        if (!cam.TryGetComponent(out composer))
+        { Debug.LogWarning("[CameraFollow] CinemachinePositionComposer manquant sur la FollowCamera.", cam); cam = null; return; }
+
+        baseDamping = composer.Damping; baseDeadZone = composer.Composition.DeadZone.Enabled;
+        baseHardLimits = composer.Composition.HardLimits.Enabled;
+
+        cam.Follow = GM.Player.Root; cam.PreviousStateIsValid = false;
     }
 
-    /// <summary>Cible de coulissement : la camera ne bouge que si le point de ralliement depasse une limite.</summary>
-    Vector2 Slide(Vector2 a, Camera cam)
+    /// <summary>Apres le joueur : gel, retour au centre et glissement, appliques au composer avant le CinemachineBrain.</summary>
+    internal void LateTick()
     {
-        float h = cam.orthographic ? cam.orthographicSize : 5f;
-        Vector2 lim = new Vector2(h * cam.aspect, h) * (1f - reduction);
-        Vector2 d = a - center, t = center;
+        if (cam == null || composer == null) return;
 
-        if (Mathf.Abs(d.x) > lim.x) t.x = a.x - Mathf.Sign(d.x) * lim.x;
-        if (Mathf.Abs(d.y) > lim.y) t.y = a.y - Mathf.Sign(d.y) * lim.y;
+        PlayerDeath d = GM.Player.Death;
+        PlayerController c = GM.Player.Controller;
+        bool freeze = d.IsDead && d.FellInVoid;
 
-        return t;
+        if (d.IsDead) regaining = true;
+
+        if (freeze != frozen)
+        { frozen = freeze; cam.Follow = freeze ? null : GM.Player.Root; }
+
+        if (freeze) return;
+
+        idle = c.IsMoving || !c.IsGrounded ? 0f : idle + Time.deltaTime;
+
+        if (regaining && Inside()) regaining = false;
+
+        Apply(idle >= returnDelay, regaining);
+    }
+
+    /// <summary>Retour au centre : zone morte coupee et amortissement de retour. Glissement : limite dure coupee.
+    /// Le composer n'est reecrit que si l'etat change.</summary>
+    void Apply(bool back, bool gliding)
+    {
+        int state = (back ? 1 : 0) + (gliding ? 2 : 0);
+
+        if (state == applied) return;
+
+        applied = state;
+        ScreenComposerSettings s = composer.Composition;
+
+        s.DeadZone.Enabled = baseDeadZone && !back;
+        s.HardLimits.Enabled = baseHardLimits && !gliding;
+
+        composer.Composition = s;
+        composer.Damping = back ? returnDamping : baseDamping;
+    }
+
+    /// <summary>Vrai si le point suivi (pieds + TargetOffset) est revenu dans la limite dure de l'ecran.</summary>
+    bool Inside()
+    {
+        Camera unity = GM.Cam.Camera;
+
+        if (unity == null) return true;
+
+        float h = unity.orthographic ? unity.orthographicSize : perspectiveHalfHeight;
+        Vector2 half = new(h * unity.aspect, h);
+        ScreenComposerSettings s = composer.Composition;
+
+        Vector2 target = (Vector2)(GM.Player.Root.position + composer.TargetOffset);
+        Vector2 expected = (Vector2)unity.transform.position + Vector2.Scale(s.ScreenPosition + s.HardLimits.Offset, half * 2f);
+        Vector2 d = target - expected, m = Vector2.Scale(s.HardLimits.Size, half);
+
+        return Mathf.Abs(d.x) <= m.x && Mathf.Abs(d.y) <= m.y;
+    }
+
+    /// <summary>Rend au composer ses reglages de l'Inspector et delie la camera.</summary>
+    internal void Unbind()
+    {
+        if (composer != null) Apply(false, false);
+
+        cam = null; composer = null; applied = -1;
     }
 }

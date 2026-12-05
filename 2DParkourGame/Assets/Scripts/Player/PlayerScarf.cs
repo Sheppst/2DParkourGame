@@ -48,21 +48,43 @@ public class PlayerScarf
     readonly int[] counts = new int[Enum.GetValues(typeof(AttributeType)).Length];
     /// <summary>Types colores tries par nombre decroissant (tampon reutilise).</summary>
     readonly List<int> ranked = new();
+    /// <summary>Attributs du dernier calcul de couleur (le melange n'est refait que s'ils changent).</summary>
+    readonly List<AttributeType> mixed = new();
+    /// <summary>Vrai si la couleur doit etre recalculee meme sans changement des attributs (liaison, reglages).</summary>
+    bool dirty = true;
 
     /// <summary>Initialisation independante de la scene.</summary>
     internal void Awake() => Attributes ??= new();
 
     /// <summary>Liaison a la scene : applique la couleur.</summary>
-    internal void Bind() => Tick();
+    internal void Bind() { dirty = true; Tick(); }
 
-    /// <summary>Frame : recalcule et applique la couleur (la liste peut changer dans l'Inspector).</summary>
+    /// <summary>Demande un nouveau calcul de la couleur (apres un changement des couleurs ou des forces).</summary>
+    public void Refresh() => dirty = true;
+
+    /// <summary>Frame : recalcule et applique la couleur seulement si les attributs ont change (la liste peut changer dans l'Inspector).</summary>
     internal void Tick()
     {
+        if (!dirty && SameAsMixed()) return;
+
+        dirty = false;
+        mixed.Clear(); mixed.AddRange(Attributes);
         Color = Mix();
 
         SpriteRenderer r = GM.Linker != null ? GM.Linker.ScarfSprite : null;
 
         if (r != null && r.color != Color) r.color = Color;
+    }
+
+    /// <summary>Vrai si les attributs sont identiques a ceux du dernier calcul.</summary>
+    bool SameAsMixed()
+    {
+        if (Attributes.Count != mixed.Count) return false;
+
+        for (int i = 0; i < mixed.Count; i++)
+        { if (Attributes[i] != mixed[i]) return false; }
+
+        return true;
     }
 
     /// <summary>Calcule la couleur : melange en proportion des dominantes, puis eclaircissement et assombrissement.</summary>

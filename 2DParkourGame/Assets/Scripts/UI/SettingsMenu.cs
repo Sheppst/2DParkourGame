@@ -20,7 +20,7 @@ public struct RebindEntry
     public TMP_Text Label;
 }
 
-/// <summary>Racine independante : parametres (volume, touches, resolution).</summary>
+/// <summary>Racine independante : vue de l'etat Parametres du MenuManager (volume, touches, resolution).</summary>
 public class SettingsMenu : MonoBehaviour
 {
     /// <summary>Cle PlayerPrefs du volume.</summary>
@@ -54,7 +54,7 @@ public class SettingsMenu : MonoBehaviour
         if (volume != null)
         { volume.SetValueWithoutNotify(AudioListener.volume); volume.onValueChanged.AddListener(SetVolume); }
 
-        if (back != null) back.onClick.AddListener(Close);
+        if (back != null) back.onClick.AddListener(() => { if (GM != null) GM.Menus.Close(MenuState.Settings); });
 
         foreach (RebindEntry r in rebinds) if (r.Button != null)
         { RebindEntry e = r; r.Button.onClick.AddListener(() => Rebind(e)); }
@@ -63,16 +63,20 @@ public class SettingsMenu : MonoBehaviour
         panel.SetActive(false);
     }
 
-    /// <summary>Ouvre le panneau et rafraichit l'affichage des touches.</summary>
-    public void Open() { if (panel == null) return; panel.SetActive(true); RefreshLabels(); }
+    /// <summary>Affiche le panneau (touches rafraichies) ou le masque (appele par le MenuManager).</summary>
+    public void Show(bool on)
+    {
+        if (panel == null) return;
 
-    /// <summary>Ferme le panneau (annule une reassignation en cours).</summary>
-    public void Close() { if (GM != null) GM.Inputs.CancelRebind(); if (panel != null) panel.SetActive(false); }
+        panel.SetActive(on);
+
+        if (on) RefreshLabels();
+    }
 
     /// <summary>Change et sauvegarde le volume.</summary>
     void SetVolume(float v) { AudioListener.volume = Mathf.Clamp01(v); PlayerPrefs.SetFloat(VolumeKey, AudioListener.volume); }
 
-    /// <summary>Lance la reassignation d'une touche.</summary>
+    /// <summary>Lance la reassignation d'une touche (etat Reassignation du MenuManager, ferme a la fin ou a l'annulation).</summary>
     void Rebind(RebindEntry e)
     {
         InputAction a = GM != null ? GM.Inputs.Map?.FindAction(e.Action) : null;
@@ -80,10 +84,15 @@ public class SettingsMenu : MonoBehaviour
         if (a == null)
         { Debug.LogError($"[SettingsMenu] Action '{e.Action}' introuvable.", this); return; }
 
+        if (!GM.Menus.Open(MenuState.Rebind)) return;
+
         if (e.Label != null) e.Label.text = "...";
 
-        GM.Inputs.StartRebind(a, e.BindingIndex, RefreshLabels);
+        if (!GM.Inputs.StartRebind(a, e.BindingIndex, EndRebind)) EndRebind();
     }
+
+    /// <summary>Fin de la reassignation : touches rafraichies et retour a l'etat Parametres.</summary>
+    void EndRebind() { RefreshLabels(); if (GM != null) GM.Menus.Close(MenuState.Rebind); }
 
     /// <summary>Affiche la touche courante de chaque ligne.</summary>
     void RefreshLabels()

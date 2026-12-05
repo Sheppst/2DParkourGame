@@ -937,6 +937,10 @@ PrefabInstance:
       propertyPath: m_IsActive
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 5429164883811232079, guid: c6c1fabc81052cd4f96fdb1164ffca9f, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 5498980188531751566, guid: c6c1fabc81052cd4f96fdb1164ffca9f, type: 3}
       propertyPath: m_IsActive
       value: 0
@@ -2582,7 +2586,7 @@ MonoBehaviour:
   quit: {fileID: 1526883015}
   settingsMenu: {fileID: 1533176091}
   lockedText: {fileID: 1292960470}
-  lockedMessage: La partie ne peut etre continuee dans l'etat du jeu actuel
+  lockedMessage: La partie ne peut etre continuer dans l'etat du jeu actuelle
 --- !u!4 &394881612
 Transform:
   m_ObjectHideFlags: 0

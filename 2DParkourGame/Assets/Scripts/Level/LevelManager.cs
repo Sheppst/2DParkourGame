@@ -164,14 +164,14 @@ public class LevelManager
         lastPos = last.Position; movedBefore = false;
     }
 
-    /// <summary>Termine le niveau : message central, commandes bloquees. La sauvegarde passe au depart du niveau suivant,
+    /// <summary>Termine le niveau : message central, joueur fige. La sauvegarde passe au depart du niveau suivant,
     /// ou est marquee terminee apres le dernier niveau de la liste (Continuer verrouille).</summary>
     public void Finish()
     {
         if (IsFinished) return;
 
         IsFinished = true; finishTimer = finishDelay;
-        GM.Player.Controller.Locked = true;
+        GM.Player.Freeze();
         next = current >= 0 && current + 1 < ordered.Count ? ordered[current + 1].ScenePath : null;
 
         if (current >= 0 && next != null) SaveSystem.Write(new SaveData { Level = next });

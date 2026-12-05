@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
+using Unity.Cinemachine;
 
 /// <summary>Racine independante : expose au GameManager les objets d'une scene de jeu (le GameManager persiste entre les scenes).</summary>
 public class SceneLinker : MonoBehaviour
@@ -16,6 +17,10 @@ public class SceneLinker : MonoBehaviour
     [field: SerializeField] public SpriteRenderer ScarfSprite { get; private set; }
     /// <summary>Camera de la scene de jeu.</summary>
     [field: SerializeField] public Camera MainCamera { get; private set; }
+    /// <summary>CinemachineCamera qui suit le joueur (CinemachinePositionComposer requis ; sans elle, la camera reste fixe).</summary>
+    [field: SerializeField] public CinemachineCamera FollowCamera { get; private set; }
+    /// <summary>Source des tremblements de camera (CinemachineImpulseListener requis sur la FollowCamera ; optionnelle).</summary>
+    [field: SerializeField] public CinemachineImpulseSource ShakeSource { get; private set; }
     /// <summary>Image plein ecran utilisee pour l'effet de flash (optionnelle).</summary>
     [field: SerializeField] public Image FlashImage { get; private set; }
     /// <summary>Menu pause (optionnel).</summary>
@@ -31,6 +36,9 @@ public class SceneLinker : MonoBehaviour
     public BoxCollider2D PlayerCollider { get; private set; }
     /// <summary>Force constante servant de gravite au joueur.</summary>
     public ConstantForce2D PlayerGravity { get; private set; }
+
+    /// <summary>Editeur hors Play Mode : GameManager de la scene, cherche une seule fois (GM n'existe qu'une fois son Awake passe).</summary>
+    GameManager gizmoGM;
 
     /// <summary>Verifie les references obligatoires et recupere les composants du joueur.</summary>
     public bool IsValid(out string error)
@@ -56,7 +64,9 @@ public class SceneLinker : MonoBehaviour
     /// <summary>Dessine la distance coyote aux pieds du joueur (fonctionne aussi hors Play Mode).</summary>
     void OnDrawGizmos()
     {
-        GameManager gm = GameManager.GM != null ? GameManager.GM : FindAnyObjectByType<GameManager>();
+        if (GameManager.GM == null && gizmoGM == null) gizmoGM = FindAnyObjectByType<GameManager>();
+
+        GameManager gm = GameManager.GM != null ? GameManager.GM : gizmoGM;
 
         if (gm == null || gm.Player == null || gm.Player.Controller == null || PlayerRoot == null) return;
 

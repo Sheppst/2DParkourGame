@@ -43,7 +43,8 @@ public static class SaveSystem
         return data != null;
     }
 
-    /// <summary>Ecrit la sauvegarde via un fichier temporaire (pas de fichier a moitie ecrit en cas de crash).</summary>
+    /// <summary>Ecrit la sauvegarde via un fichier temporaire, puis le substitue a l'ancienne en une seule operation (File.Replace) :
+    /// un plantage ne laisse jamais un fichier a moitie ecrit ni aucun fichier.</summary>
     public static bool Write(SaveData data)
     {
         if (data == null) return false;
@@ -54,9 +55,8 @@ public static class SaveSystem
         {
             File.WriteAllText(tmp, JsonUtility.ToJson(data, true));
 
-            if (Exists) File.Delete(FilePath);
-
-            File.Move(tmp, FilePath);
+            if (Exists) File.Replace(tmp, FilePath, null);
+            else File.Move(tmp, FilePath);
 
             return true;
         }

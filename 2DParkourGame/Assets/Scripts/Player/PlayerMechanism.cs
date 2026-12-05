@@ -27,12 +27,14 @@ public class PlayerMechanism
     ContactFilter2D filter;
     /// <summary>Tampon de resultats (evite les allocations).</summary>
     readonly List<Collider2D> hits = new();
+    /// <summary>Entite et objet interactif de chaque collider deja touche (recherche faite une seule fois par collider et par scene).</summary>
+    readonly Dictionary<Collider2D, (Entity entity, IInteractable interactable)> known = new();
 
     /// <summary>Initialisation independante de la scene.</summary>
     internal void Awake() => filter = new ContactFilter2D { useTriggers = true };
 
-    /// <summary>Liaison a la scene.</summary>
-    internal void Bind() => ResetState();
+    /// <summary>Liaison a la scene : oublie les colliders de la scene precedente.</summary>
+    internal void Bind() { known.Clear(); ResetState(); }
 
     /// <summary>Physique : detecte les entites touchees et l'atterrissage.</summary>
     internal void FixedTick()
@@ -56,10 +58,23 @@ public class PlayerMechanism
 
             if (h == GM.Player.Collider) continue;
 
-            if (h.TryGetComponent(out Entity e) && e.isActiveAndEnabled) e.OnPlayerTouch();
+            (Entity e, IInteractable it) = Lookup(h);
 
-            if (Interactable == null && h.TryGetComponent(out IInteractable it)) Interactable = it;
+            if (e != null && e.isActiveAndEnabled) e.OnPlayerTouch();
+
+            if (Interactable == null && it != null) Interactable = it;
         }
+    }
+
+    /// <summary>Entite et objet interactif portes par un collider, cherches au premier contact puis gardes en memoire.</summary>
+    (Entity, IInteractable) Lookup(Collider2D c)
+    {
+        if (known.TryGetValue(c, out var found)) return found;
+
+        c.TryGetComponent(out Entity e); c.TryGetComponent(out IInteractable it);
+        known[c] = (e, it);
+
+        return (e, it);
     }
 
     /// <summary>Frame : interaction (impossible une fois mort).</summary>

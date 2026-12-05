@@ -70,6 +70,15 @@ public class PlayerManager
     /// <summary>Delie le joueur de la scene.</summary>
     internal void Unbind() { Root = null; Body = null; Collider = null; Visual = null; }
 
+    /// <summary>Fige le joueur sur place (fin de niveau) : commandes bloquees, vitesse nulle, corps immobilise jusqu'a la reapparition.</summary>
+    public void Freeze()
+    {
+        if (!IsBound) return;
+
+        Controller.Locked = true; Controller.Coasting = false;
+        Body.linearVelocity = Vector2.zero; Body.constraints = RigidbodyConstraints2D.FreezeAll;
+    }
+
     /// <summary>Replace le joueur a une position et remet tous ses etats a zero.</summary>
     public void ResetTo(Vector2 position)
     {

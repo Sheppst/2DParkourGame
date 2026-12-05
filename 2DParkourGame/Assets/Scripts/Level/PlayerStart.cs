@@ -11,6 +11,11 @@ public class PlayerStart : MonoBehaviour
     /// <summary>Etiquette affichee au-dessus du cadre.</summary>
     [SerializeField] string label = "Position Joueur";
 
+#if UNITY_EDITOR
+    /// <summary>Style de l'etiquette, cree une seule fois (couleur mise a jour a chaque dessin).</summary>
+    static GUIStyle labelStyle;
+#endif
+
     /// <summary>Position des pieds du joueur au depart.</summary>
     public Vector2 Position => transform.position;
 
@@ -23,8 +28,9 @@ public class PlayerStart : MonoBehaviour
         Gizmos.color = color; Gizmos.DrawWireCube(center, size);
 
 #if UNITY_EDITOR
-        GUIStyle style = new(UnityEditor.EditorStyles.boldLabel) { normal = { textColor = color } };
-        UnityEditor.Handles.Label(center + Vector3.up * (size.y * 0.5f + 0.4f), label, style);
+        labelStyle ??= new GUIStyle(UnityEditor.EditorStyles.boldLabel);
+        labelStyle.normal.textColor = color;
+        UnityEditor.Handles.Label(center + Vector3.up * (size.y * 0.5f + 0.4f), label, labelStyle);
 #endif
     }
 }

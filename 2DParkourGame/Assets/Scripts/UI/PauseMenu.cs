@@ -2,7 +2,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using static GameManager;
 
-/// <summary>Racine independante : menu en jeu ouvert par la touche de sortie.</summary>
+/// <summary>Racine independante : vue de l'etat Pause du MenuManager (ouvert par la touche de sortie).</summary>
 public class PauseMenu : MonoBehaviour
 {
     /// <summary>Panneau du menu (affiche/masque).</summary>
@@ -22,8 +22,8 @@ public class PauseMenu : MonoBehaviour
         if (panel == null)
         { Debug.LogError("[PauseMenu] Panel manquant.", this); enabled = false; return; }
 
-        Bind(resume, () => GM.SetPaused(false));
-        Bind(settings, () => { if (GM.Linker.Settings != null) GM.Linker.Settings.Open(); });
+        Bind(resume, () => GM.Menus.Close(MenuState.Pause));
+        Bind(settings, () => GM.Menus.Open(MenuState.Settings));
         Bind(quitToMenu, () => GM.LoadMenu());
         Bind(quitToDesktop, () => GM.QuitToDesktop());
 
@@ -39,6 +39,6 @@ public class PauseMenu : MonoBehaviour
         b.onClick.AddListener(() => { if (GM != null) a(); });
     }
 
-    /// <summary>Affiche ou masque le menu.</summary>
+    /// <summary>Affiche ou masque le menu (appele par le MenuManager).</summary>
     public void Show(bool on) { if (panel != null) panel.SetActive(on); }
 }

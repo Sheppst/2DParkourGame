@@ -40,6 +40,10 @@ public class PlayerController
     [SerializeField] LayerMask groundMask = ~0;
     /// <summary>Epaisseur de la detection du sol sous les pieds.</summary>
     [SerializeField, Min(0.001f)] float groundProbe = 0.05f;
+    /// <summary>Retrait de la detection du sol sur la largeur du collider (evite de detecter un mur colle au joueur).</summary>
+    [SerializeField, Min(0f)] float groundProbeInset = 0.02f;
+    /// <summary>Largeur minimale de la detection du sol (si le retrait depasse la largeur du collider).</summary>
+    [SerializeField, Min(0.001f)] float groundProbeMinWidth = 0.01f;
 
     /// <summary>Vrai si le joueur touche le sol.</summary>
     public bool IsGrounded { get; private set; }
@@ -57,6 +61,8 @@ public class PlayerController
     public float LandingSpeed { get; private set; }
     /// <summary>Bloque les commandes (mort, fin de niveau).</summary>
     public bool Locked { get; set; }
+    /// <summary>Vrai : la vitesse horizontale est gardee meme commandes bloquees (chute dans une zone de mort).</summary>
+    public bool Coasting { get; set; }
     /// <summary>Bloque les commandes pendant les images de reception (tomber sur le sol, s'ecraser), pilote par PlayerAnimator.</summary>
     public bool Stunned { get; set; }
     /// <summary>Evenement : saut effectue.</summary>
@@ -123,7 +129,7 @@ public class PlayerController
         float input = locked ? 0f : Mathf.Clamp(i.MoveX, -1f, 1f);
         IsSneaking = !locked && i.SneakHeld;
         UpdateMoveSpeed(i.RunHeld && input != 0f, locked);
-        v.x = input * (IsSneaking ? sneakSpeed : moveSpeed);
+        if (!(locked && Coasting)) v.x = input * (IsSneaking ? sneakSpeed : moveSpeed);
 
         if (IsSneaking && IsGrounded && v.x != 0f && !Probe(new Vector2(v.x * Time.fixedDeltaTime, 0f))) v.x = 0f;
 
@@ -165,7 +171,7 @@ public class PlayerController
     {
         Bounds c = GM.Player.Collider.bounds;
         Vector2 center = new Vector2(c.center.x, c.min.y - groundProbe * 0.5f) + offset;
-        Vector2 size = new(Mathf.Max(0.01f, c.size.x - 0.02f), groundProbe);
+        Vector2 size = new(Mathf.Max(groundProbeMinWidth, c.size.x - groundProbeInset), groundProbe);
 
         int n = Physics2D.OverlapBox(center, size, 0f, filter, hits);
 
@@ -177,12 +183,16 @@ public class PlayerController
     /// <summary>Remet les evenements de la frame a zero.</summary>
     internal void ClearEvents() => JustJumped = JustLanded = JustTurned = false;
 
-    /// <summary>Remet tous les etats a zero (respawn).</summary>
+    /// <summary>Remet tous les etats a zero (respawn). Le sol est sonde tout de suite : une reapparition au sol
+    /// n'est pas comptee comme un atterrissage (pas d'animation de reception ni de blocage).</summary>
     internal void ResetState()
     {
-        bufferTimer = lastAirVy = LandingSpeed = 0f; jumpedSinceGround = cutDone = Locked = Stunned = false;
-        IsGrounded = IsMoving = IsRunning = IsSneaking = false; Velocity = Vector2.zero; Facing = 1; moveSpeed = walkSpeed;
-        lastGroundX = GM != null && GM.Player.IsBound ? GM.Player.Position.x : 0f;
+        bool bound = GM != null && GM.Player.IsBound;
+
+        bufferTimer = lastAirVy = LandingSpeed = 0f; jumpedSinceGround = cutDone = Locked = Stunned = Coasting = false;
+        IsMoving = IsRunning = IsSneaking = false; Velocity = Vector2.zero; Facing = 1; moveSpeed = walkSpeed;
+        IsGrounded = bound && Probe(Vector2.zero);
+        lastGroundX = bound ? GM.Player.Position.x : 0f;
 
         ClearEvents();
     }

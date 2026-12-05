@@ -21,10 +21,12 @@ public class GameManager : MonoBehaviour
     [field: SerializeField] public LevelManager Level { get; private set; }
     /// <summary>Racine 1 : suivi et effets de camera.</summary>
     [field: SerializeField] public CameraManager Cam { get; private set; }
+    /// <summary>Racine 1 : machine a etats des menus (pause, parametres, reassignation).</summary>
+    [field: SerializeField] public MenuManager Menus { get; private set; }
 
     /// <summary>Liens vers les objets de la scene courante (null hors scene de jeu).</summary>
     public SceneLinker Linker { get; private set; }
-    /// <summary>Vrai si le jeu est en pause (menu echap).</summary>
+    /// <summary>Vrai si le jeu est en pause (etat Pause ouvert dans le MenuManager).</summary>
     public bool IsPaused { get; private set; }
     /// <summary>Vrai si une scene de jeu est liee et prete.</summary>
     public bool InGame => Linker != null;
@@ -40,8 +42,8 @@ public class GameManager : MonoBehaviour
         GM = this;
         DontDestroyOnLoad(gameObject);
 
-        Inputs ??= new(); Player ??= new(); Entities ??= new(); Level ??= new(); Cam ??= new();
-        Inputs.Awake(); Player.Awake(); Entities.Awake(); Level.Awake(); Cam.Awake();
+        Inputs ??= new(); Player ??= new(); Entities ??= new(); Level ??= new(); Cam ??= new(); Menus ??= new();
+        Inputs.Awake(); Player.Awake(); Entities.Awake(); Level.Awake(); Cam.Awake(); Menus.Awake();
         SceneManager.sceneLoaded += OnSceneLoaded;
     }
 
@@ -73,16 +75,15 @@ public class GameManager : MonoBehaviour
         Level.FixedTick();
     }
 
-    /// <summary>Relaie Update dans l'ordre : entrees, pause, joueur, entites, niveau.</summary>
+    /// <summary>Relaie Update dans l'ordre : entrees, menus (aussi dans le menu principal), joueur, entites, niveau, camera.</summary>
     void Update()
     {
         if (GM != this) return;
 
-        Inputs.Tick();
+        Inputs.Tick(IsPaused);
+        Menus.Tick();
 
         if (!InGame) return;
-
-        if (Inputs.ExitPressed) HandleExit();
 
         Player.Tick(); Entities.Tick(); Level.Tick(); Cam.Tick();
     }
@@ -110,18 +111,19 @@ public class GameManager : MonoBehaviour
     /// <summary>Appele par Unity a chaque chargement de scene.</summary>
     void OnSceneLoaded(Scene s, LoadSceneMode m) => BindScene();
 
-    /// <summary>Cherche le SceneLinker de la scene et lie toutes les racines a ses objets.</summary>
+    /// <summary>Cherche le SceneLinker de la scene et lie toutes les racines a ses objets (les menus, meme sans SceneLinker).</summary>
     void BindScene()
     {
         UnbindScene();
-        SetPaused(false);
 
         Linker = FindAnyObjectByType<SceneLinker>();
 
-        if (Linker == null) return;
+        if (Linker != null && !Linker.IsValid(out string err))
+        { Debug.LogError($"[GameManager] SceneLinker invalide : {err}", Linker); Linker = null; }
 
-        if (!Linker.IsValid(out string err))
-        { Debug.LogError($"[GameManager] SceneLinker invalide : {err}", Linker); Linker = null; return; }
+        Menus.Bind();
+
+        if (Linker == null) return;
 
         Player.Bind(); Entities.Bind(); Level.Bind(); Cam.Bind();
     }
@@ -135,26 +137,8 @@ public class GameManager : MonoBehaviour
         Linker = null;
     }
 
-    /// <summary>Touche de sortie : ferme les parametres s'ils sont ouverts, sinon bascule la pause.</summary>
-    void HandleExit()
-    {
-        if (Level.IsFinished) return;
-
-        if (Linker.Settings != null && Linker.Settings.IsOpen)
-        { Linker.Settings.Close(); return; }
-
-        SetPaused(!IsPaused);
-    }
-
-    /// <summary>Met en pause ou reprend le jeu et affiche le menu pause.</summary>
-    public void SetPaused(bool paused)
-    {
-        IsPaused = paused;
-
-        if (Linker != null && Linker.Pause != null) Linker.Pause.Show(paused);
-
-        RefreshTimeScale();
-    }
+    /// <summary>Met en pause ou reprend le temps du jeu (appele par le MenuManager a l'entree et a la sortie de l'etat Pause).</summary>
+    internal void SetPaused(bool paused) { IsPaused = paused; RefreshTimeScale(); }
 
     /// <summary>Recalcule Time.timeScale selon la pause et le gel camera.</summary>
     public void RefreshTimeScale() => Time.timeScale = IsPaused || (Cam != null && Cam.Effects.IsFrozen) ? 0f : 1f;
@@ -168,20 +152,45 @@ public class GameManager : MonoBehaviour
     {
         string scene = Level.StartScene(continueSave);
 
-        if (string.IsNullOrEmpty(scene))
-        { Debug.LogError("[GameManager] Aucun niveau dans la liste des niveaux (LevelManager)."); return; }
+        if (!CanLoad(scene)) return;
 
         Level.ContinueRequested = continueSave;
         LoadScene(scene);
     }
 
+    /// <summary>Nouvelle partie : la sauvegarde n'est effacee que si le premier niveau peut vraiment etre charge.</summary>
+    public void NewGame()
+    {
+        if (!CanLoad(Level.FirstLevel)) return;
+
+        SaveSystem.Delete();
+        LoadGame(false);
+    }
+
     /// <summary>Charge un niveau depuis son depart (enchainement apres un Finish).</summary>
     public void LoadLevel(string scenePath) { Level.ContinueRequested = false; LoadScene(scenePath); }
+
+    /// <summary>Vrai si une scene de niveau est donnee et presente dans les Build Settings (sinon, erreur dans la console).</summary>
+    bool CanLoad(string scene)
+    {
+        if (string.IsNullOrEmpty(scene))
+        { Debug.LogError("[GameManager] Aucun niveau dans la liste des niveaux (LevelManager)."); return false; }
+
+        if (InBuild(scene)) return true;
+
+        Debug.LogError($"[GameManager] Scene '{scene}' absente des Build Settings.");
+
+        return false;
+    }
+
+    /// <summary>Vrai si la scene (nom ou chemin) est dans les Build Settings.</summary>
+    static bool InBuild(string scene)
+        => !string.IsNullOrEmpty(scene) && (SceneUtility.GetBuildIndexByScenePath(scene) >= 0 || Application.CanStreamedLevelBeLoaded(scene));
 
     /// <summary>Charge une scene (nom ou chemin) apres avoir verifie qu'elle est dans les Build Settings.</summary>
     void LoadScene(string scene)
     {
-        if (SceneUtility.GetBuildIndexByScenePath(scene) < 0 && !Application.CanStreamedLevelBeLoaded(scene))
+        if (!InBuild(scene))
         { Debug.LogError($"[GameManager] Scene '{scene}' absente des Build Settings."); return; }
 
         Time.timeScale = 1f;
@@ -189,8 +198,8 @@ public class GameManager : MonoBehaviour
     }
 
 #if UNITY_EDITOR
-    /// <summary>Editeur : relaie les modifications de l'Inspector (rangement de la liste des niveaux).</summary>
-    void OnValidate() => Level?.EditorValidate(this);
+    /// <summary>Editeur : relaie les modifications de l'Inspector (rangement de la liste des niveaux, couleur de l'echarpe).</summary>
+    void OnValidate() { Level?.EditorValidate(this); Player?.Scarf?.Refresh(); }
 #endif
 
     /// <summary>Quitte vers le bureau (arrete le Play Mode dans l'editeur).</summary>

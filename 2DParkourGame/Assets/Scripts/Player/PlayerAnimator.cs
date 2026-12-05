@@ -42,15 +42,6 @@ public struct SpriteClip
 [Serializable]
 public class PlayerAnimator
 {
-    /// <summary>Chute legere : premiere image de la transition qui boucle (T2).</summary>
-    const int FallLightLoop = 2;
-    /// <summary>Chute forte : image de depart quand la chute legere devient forte (T3, bascule sur le dos).</summary>
-    const int FallStrongStart = 4;
-    /// <summary>Chute forte : premiere image de la transition qui boucle (T4).</summary>
-    const int FallStrongLoop = 6;
-    /// <summary>Reception (tomber sur le sol, s'ecraser) : commandes bloquees a partir de cette image (la 2e).</summary>
-    const int ReceptionLockFrom = 1;
-
     /// <summary>Type de l'animation image par image en cours.</summary>
     enum FrameKind
     {
@@ -116,8 +107,18 @@ public class PlayerAnimator
     [SerializeField] SpriteClip landFrames = new() { FrameTime = 0.05f };
     /// <summary>Images : s'ecraser (apres une chute forte), commandes bloquees des la 2e image.</summary>
     [SerializeField] SpriteClip crashFrames = new() { FrameTime = 0.12f };
-    /// <summary>Tremblement de camera au passage de la 1re a la 2e image de l'ecrasement.</summary>
-    [SerializeField] ShakeSettings crashShake = new() { Duration = 0.25f, Amplitude = 0.15f, Frequency = 25f };
+    /// <summary>Chute legere : numero de la premiere image de la boucle (1 = premiere image ; 3 = debut de T2).</summary>
+    [SerializeField, Min(1)] int fallLightLoopImage = 3;
+    /// <summary>Chute forte : numero de l'image de depart quand la chute legere devient forte (5 = debut de T3).</summary>
+    [SerializeField, Min(1)] int fallStrongStartImage = 5;
+    /// <summary>Chute forte : numero de la premiere image de la boucle (7 = debut de T4).</summary>
+    [SerializeField, Min(1)] int fallStrongLoopImage = 7;
+    /// <summary>Reception (tomber sur le sol, s'ecraser) : numero de l'image ou commence le blocage des commandes.</summary>
+    [SerializeField, Min(1)] int receptionLockImage = 2;
+    /// <summary>Duree du blocage des commandes apres une chute legere (s), independante de l'animation.</summary>
+    [SerializeField, Min(0f)] float landStun = 0.25f;
+    /// <summary>Duree du blocage des commandes apres un ecrasement (s), independante de l'animation.</summary>
+    [SerializeField, Min(0f)] float crashStun = 0.84f;
     /// <summary>Hauteur du rebond du corps au passage de la 1re a la 2e image de l'ecrasement (unites).</summary>
     [SerializeField, Min(0f)] float crashBounceHeight = 0.15f;
     /// <summary>Duree du rebond du corps (s).</summary>
@@ -147,6 +148,10 @@ public class PlayerAnimator
     int loopId = -1;
     /// <summary>Derniere image affichee du clip (-1 : aucune).</summary>
     int shownIndex = -1;
+    /// <summary>Vrai une fois le blocage de la reception commence.</summary>
+    bool stunStarted;
+    /// <summary>Temps restant du blocage de la reception.</summary>
+    float stunTimer;
     /// <summary>Temps restant du rebond de l'ecrasement.</summary>
     float bounceTimer;
     /// <summary>Position locale de repos du pivot visuel (le rebond s'y ajoute).</summary>
@@ -206,6 +211,7 @@ public class PlayerAnimator
 
         if (d.JustDied && d.ImpaleSide != 0 && impale.IsValid)
         { shot = null; shotHold = true; StartFrames(FrameKind.Impale, impale); }
+        else if (d.JustDied && d.FellInVoid) { shot = null; shotHold = true; }
         else if (d.JustDied) Play(die, true);
         else if (m.JustCrashed)
         { Play(crash); StartFrames(FrameKind.Crash, crashFrames); }
@@ -216,15 +222,22 @@ public class PlayerAnimator
         else if (m.JustInteracted) Play(interact);
     }
 
-    /// <summary>Avance le clip d'images : reception, saut, chute, boucle au sol ou repos. Mort : image figee (sauf empalement).</summary>
+    /// <summary>Avance le clip d'images : reception, saut, chute, boucle au sol ou repos. Mort : image figee (sauf empalement et chute dans le vide).</summary>
     void TickFrames(PlayerController c, PlayerMechanism m, PlayerDeath d, float dt)
     {
         clipTime += dt;
 
         if (d.IsDead)
-        { c.Stunned = false; if (kind == FrameKind.Impale) Show(Once()); return; }
+        {
+            c.Stunned = false;
 
-        if ((kind == FrameKind.Land || kind == FrameKind.Crash) && TickReception(c)) return;
+            if (kind == FrameKind.Impale) Show(Once());
+            else if (d.FellInVoid && !c.IsGrounded && c.Velocity.y < 0f) TickFall(c, m);
+
+            return;
+        }
+
+        if ((kind == FrameKind.Land || kind == FrameKind.Crash) && TickReception(c, dt)) return;
 
         if (kind == FrameKind.Jump && TickJump(c)) return;
 
@@ -234,15 +247,25 @@ public class PlayerAnimator
         TickGround(c);
     }
 
-    /// <summary>Reception : commandes bloquees a partir de la 2e image, rebond et tremblement au passage a la 2e image de l'ecrasement.
+    /// <summary>Reception : blocage des commandes (landStun ou crashStun) a partir de receptionLockImage, rebond et tremblement
+    /// au passage a la 2e image de l'ecrasement. Derniere image gardee tant que le blocage dure ; une fois libre, bouger l'interrompt.
     /// Retourne faux une fois terminee (ou si le joueur quitte le sol).</summary>
-    bool TickReception(PlayerController c)
+    bool TickReception(PlayerController c, float dt)
     {
-        if (clipTime >= clip.Length || !c.IsGrounded)
-        { c.Stunned = false; StopFrames(); return false; }
+        if (!c.IsGrounded)
+        { EndReception(c); return false; }
 
         int i = Once();
-        c.Stunned = i >= ReceptionLockFrom;
+
+        if (!stunStarted && i >= receptionLockImage - 1)
+        { stunStarted = true; stunTimer = kind == FrameKind.Crash ? crashStun : landStun; }
+        else if (stunStarted) stunTimer -= dt;
+
+        c.Stunned = stunStarted && stunTimer > 0f;
+        bool free = !c.Stunned, ended = clipTime >= clip.Length;
+
+        if (free && (ended || (stunStarted && c.IsMoving)))
+        { EndReception(c); return false; }
 
         if (kind == FrameKind.Crash && i >= 1 && shownIndex < 1) CrashImpact();
 
@@ -250,6 +273,9 @@ public class PlayerAnimator
 
         return true;
     }
+
+    /// <summary>Fin de la reception : commandes rendues, images de repos.</summary>
+    void EndReception(PlayerController c) { c.Stunned = false; StopFrames(); }
 
     /// <summary>Saut : derniere image gardee pendant la montee. Retourne faux quand la chute ou le sol prend le relais.</summary>
     bool TickJump(PlayerController c)
@@ -270,12 +296,12 @@ public class PlayerAnimator
         bool strong = -c.Velocity.y >= m.CrashSpeed;
 
         if (strong && kind != FrameKind.FallStrong && fallStrongFrames.IsValid)
-        { StartFrames(FrameKind.FallStrong, fallStrongFrames); clipTime = Mathf.Min(FallStrongStart, clip.Body.Length - 1) * clip.FrameTime; }
+        { StartFrames(FrameKind.FallStrong, fallStrongFrames); clipTime = Mathf.Clamp(fallStrongStartImage - 1, 0, clip.Body.Length - 1) * clip.FrameTime; }
         else if (kind != FrameKind.FallLight && kind != FrameKind.FallStrong) StartFrames(FrameKind.FallLight, fallLightFrames);
 
         if (kind == FrameKind.None) return;
 
-        Show(Looped(kind == FrameKind.FallStrong ? FallStrongLoop : FallLightLoop));
+        Show(Looped((kind == FrameKind.FallStrong ? fallStrongLoopImage : fallLightLoopImage) - 1));
     }
 
     /// <summary>Au sol : boucle de marche, de course ou de prudence, ou repos a l'arret. En l'air sans chute : image courante gardee.</summary>
@@ -295,12 +321,12 @@ public class PlayerAnimator
         if (kind == FrameKind.Loop) Show(Looped(0));
     }
 
-    /// <summary>Choc de l'ecrasement : tremblement de camera et rebond du corps.</summary>
+    /// <summary>Choc de l'ecrasement : tremblement de camera (regle sur la ShakeSource de la FollowCamera) et rebond du corps.</summary>
     void CrashImpact()
     {
         bounceTimer = crashBounceTime;
 
-        if (GM.Cam != null && GM.Cam.Effects != null) GM.Cam.Effects.Play(crashShake);
+        if (GM.Cam != null && GM.Cam.Effects != null) GM.Cam.Effects.Shake();
         else Debug.LogWarning("[PlayerAnimator] Aucun CameraManager : tremblement de l'ecrasement ignore.");
     }
 
@@ -333,7 +359,7 @@ public class PlayerAnimator
         if (!c.IsValid)
         { StopFrames(); return; }
 
-        clip = c; kind = k; clipTime = 0f; shownIndex = -1; loopId = -1;
+        clip = c; kind = k; clipTime = 0f; shownIndex = -1; loopId = -1; stunStarted = false; stunTimer = 0f;
     }
 
     /// <summary>Affiche une image du clip (images de repos si elle manque).</summary>

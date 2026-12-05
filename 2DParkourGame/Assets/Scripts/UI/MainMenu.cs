@@ -14,12 +14,10 @@ public class MainMenu : MonoBehaviour
     [SerializeField] Button settings;
     /// <summary>Bouton Quitter.</summary>
     [SerializeField] Button quit;
-    /// <summary>Menu des parametres.</summary>
-    [SerializeField] SettingsMenu settingsMenu;
     /// <summary>Texte affiche quand Continuer est verrouille.</summary>
     [SerializeField] TMP_Text lockedText;
     /// <summary>Message de verrouillage.</summary>
-    [SerializeField] string lockedMessage = "La partie ne peut etre continuee dans l'etat du jeu actuel";
+    [SerializeField] string lockedMessage = "La partie ne peut etre continuer dans l'etat du jeu actuelle";
 
     /// <summary>Verifie le GameManager, branche les boutons et regle Continuer selon la sauvegarde.</summary>
     void Start()
@@ -27,9 +25,9 @@ public class MainMenu : MonoBehaviour
         if (GM == null)
         { Debug.LogError("[MainMenu] Aucun GameManager dans la scene.", this); return; }
 
-        Bind(newGame, () => { SaveSystem.Delete(); GM.LoadGame(false); });
+        Bind(newGame, () => GM.NewGame());
         Bind(continueGame, () => GM.LoadGame(true));
-        Bind(settings, () => { if (settingsMenu != null) settingsMenu.Open(); });
+        Bind(settings, () => GM.Menus.Open(MenuState.Settings));
         Bind(quit, () => GM.QuitToDesktop());
 
         RefreshContinue();

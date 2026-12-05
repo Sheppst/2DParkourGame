@@ -43,6 +43,8 @@ public class InputManager
 
     /// <summary>Operation de reassignation en cours.</summary>
     InputActionRebindingExtensions.RebindingOperation rebind;
+    /// <summary>Frame de la derniere fin de reassignation (la touche de sortie qui l'annule n'est pas relue cette frame).</summary>
+    int rebindEndFrame = -1;
 
     /// <summary>Cree les actions et leurs touches par defaut (par caractere : Q/D/E/F restent justes en AZERTY).</summary>
     internal void Awake()
@@ -62,17 +64,23 @@ public class InputManager
     /// <summary>Active les actions.</summary>
     internal void OnEnable() => Map?.Enable();
 
-    /// <summary>Lit les actions et met a jour les variables (une fois par frame, avant tout le reste).</summary>
-    internal void Tick()
+    /// <summary>Lit les actions et met a jour les variables (une fois par frame, avant tout le reste). Pendant la pause, rien n'est
+    /// enregistre : les valeurs maintenues gardent leur etat d'avant la pause et aucun appui n'est compte ; seule la sortie reste lue.
+    /// Une sortie qui vient d'annuler une reassignation est ignoree (elle ne ferme pas aussi le menu).</summary>
+    internal void Tick(bool paused)
     {
         if (Map == null) return;
 
         bool on = !IsRebinding;
+        ExitPressed = on && Time.frameCount != rebindEndFrame && Exit.WasPressedThisFrame();
+
+        if (paused)
+        { JumpPressed = InteractPressed = false; return; }
+
         MoveX = on ? Move.ReadValue<float>() : 0f;
         JumpPressed = on && Jump.WasPressedThisFrame(); JumpHeld = on && Jump.IsPressed();
         InteractPressed = on && Interact.WasPressedThisFrame();
         RunHeld = on && Run.IsPressed(); SneakHeld = on && Sneak.IsPressed();
-        ExitPressed = on && Exit.WasPressedThisFrame();
     }
 
     /// <summary>Desactive les actions.</summary>
@@ -85,23 +93,25 @@ public class InputManager
         Map?.Disable(); Map?.Dispose(); Map = null;
     }
 
-    /// <summary>Lance la reassignation interactive d'une touche puis sauvegarde ; onDone est appele a la fin.</summary>
-    public void StartRebind(InputAction action, int bindingIndex, Action onDone)
+    /// <summary>Lance la reassignation interactive d'une touche puis sauvegarde ; onDone est appele a la fin. Faux si la demande est invalide.</summary>
+    public bool StartRebind(InputAction action, int bindingIndex, Action onDone)
     {
         if (action == null || bindingIndex < 0 || bindingIndex >= action.bindings.Count)
-        { Debug.LogError("[InputManager] Reassignation invalide."); return; }
+        { Debug.LogError("[InputManager] Reassignation invalide."); return false; }
 
         CancelRebind();
         action.Disable();
 
         rebind = action.PerformInteractiveRebinding(bindingIndex).WithControlsExcluding("<Mouse>").WithCancelingThrough("<Keyboard>/escape")
             .OnComplete(_ => EndRebind(action, onDone)).OnCancel(_ => EndRebind(action, onDone)).Start();
+
+        return true;
     }
 
     /// <summary>Termine une reassignation : libere l'operation, reactive l'action et sauvegarde.</summary>
     void EndRebind(InputAction action, Action onDone)
     {
-        rebind?.Dispose(); rebind = null;
+        rebind?.Dispose(); rebind = null; rebindEndFrame = Time.frameCount;
         action.Enable(); SaveRebinds();
 
         onDone?.Invoke();
